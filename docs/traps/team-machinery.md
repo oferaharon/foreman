@@ -298,3 +298,25 @@ change stops repainting. Ordinary punctuation now (`|` within a row, `~` between
 `kind` was folded in too, since a row's `plan` chip is drawn from it and wasn't part of the
 signature at all. Same lesson `normalize.js` already carries about the ESC byte in its ANSI
 regex, in new clothes: an invisible character in source lasts until the next careless edit.
+
+## The nudge floor dropped events
+
+**An event inside the nudge's 60-second floor returned with no trace, so a worker's
+done-report could sit unread with nothing left to announce it.** `nudgeLead`
+(`server/watch.js`) coalesces with two guards, and they are not alike. *A `[room]` marker
+still waiting* (in the lead's queue, or a sleeping lead's held list) covers every later
+event, because the lead reads the room from its own cursor when that marker lands. *The
+60 s floor* covers nothing once the previous nudge has been **delivered**: the event behind
+it was simply dropped, and if no later event arrived the lead was never told. Seen twice in
+one day — the first time a done-report landed about five seconds after a conflict line that
+had nudged the lead, and stayed unread until a human noticed the worker had gone idle.
+
+The fix keeps both guards and the one-marker, one-floor rule. The marker check now runs
+*before* the floor, so an event behind a waiting marker owes nothing; an event the floor
+stops sets a per-repo `owed` flag; and `tick` — the 5 s poll the watcher already runs, not a
+timer per event — calls `nudgeLead` for every owed repo, so the payment goes through the
+same marker check and the same sleeper `hold`, and one sleeping lead still holds one nudge.
+A repo with no lead running pays its debt off with nothing sent: the room keeps the line,
+and a lead started hours later is not handed a stale nudge. A full queue leaves the debt
+standing, which costs one failed add per tick. `test/watch.test.js` pins all of it with an
+injected clock, under "the floor owes, it does not drop".

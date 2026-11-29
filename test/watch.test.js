@@ -157,6 +157,95 @@ test('nudges coalesce: 60s floor, and one queued marker at a time', () => {
   assert.equal(h.nudges().length, 1);
 });
 
+/* --------------------------------------------- the floor owes, it does not drop --- */
+
+/** The queue's flusher, in one line: the lead takes every waiting item. */
+function deliver(h) {
+  const taken = h.queue.list('%L');
+  for (const item of taken) h.queue.remove('%L', item.id);
+  return taken.filter((i) => i.text.startsWith(NUDGE_MARK)).length;
+}
+
+test('an event inside the floor after a delivered nudge is owed, and tick pays it once', () => {
+  const h = harness();
+  h.watch.postSystem(h.repo, 't1', 'conflict', { now: T0 });
+  assert.equal(deliver(h), 1, 'event A nudges, and the lead takes it');
+  h.watch.postSystem(h.repo, 't1', 'done report', { now: T0 + 5_000 });
+  assert.deepEqual(h.nudges(), [], 'event B is inside the floor');
+  assert.equal(h.watch.owes(h.repo), true, 'and is owed, not forgotten');
+  h.watch.tick({ now: T0 + 30_000 });
+  assert.deepEqual(h.nudges(), [], 'the floor still holds at +30 s');
+  h.watch.tick({ now: T0 + MIN });
+  assert.equal(h.nudges().length, 1, 'the floor expired: exactly one nudge');
+  assert.equal(h.watch.owes(h.repo), false);
+  h.watch.tick({ now: T0 + MIN + 5_000 });
+  h.watch.tick({ now: T0 + 3 * MIN });
+  assert.equal(h.nudges().length, 1, 'a paid debt is not paid twice');
+});
+
+test('several events inside one floor owe one nudge between them', () => {
+  const h = harness();
+  h.watch.postSystem(h.repo, 't1', 'a', { now: T0 });
+  deliver(h);
+  for (let i = 1; i <= 5; i += 1) h.watch.postSystem(h.repo, 't1', `e${i}`, { now: T0 + i * 5_000 });
+  h.watch.tick({ now: T0 + MIN });
+  assert.equal(h.nudges().length, 1);
+  assert.equal(h.roomTexts().length, 6, 'the room keeps every line');
+});
+
+test('an event behind a marker still waiting owes nothing — the marker covers it', () => {
+  const h = harness();
+  h.watch.postSystem(h.repo, 't1', 'a', { now: T0 });
+  h.watch.postSystem(h.repo, 't1', 'b', { now: T0 + 5_000 });
+  assert.equal(h.watch.owes(h.repo), false, 'A is still queued, and covers B');
+  assert.equal(deliver(h), 1, 'A lands');
+  h.watch.tick({ now: T0 + 2 * MIN });
+  assert.deepEqual(h.nudges(), [], 'no second nudge for B');
+});
+
+test('a debt with a marker waiting by payday is forgiven, not doubled', () => {
+  const h = harness();
+  h.watch.postSystem(h.repo, 't1', 'a', { now: T0 });
+  deliver(h);
+  h.watch.postSystem(h.repo, 't1', 'b', { now: T0 + 5_000 });
+  assert.equal(h.watch.owes(h.repo), true);
+  // Something else puts a marker in the queue before the tick gets there.
+  h.queue.add('%L', `${NUDGE_MARK} placed by hand`, { now: T0 + 10_000 });
+  h.watch.tick({ now: T0 + MIN });
+  assert.equal(h.nudges().length, 1, 'the waiting marker is the one nudge');
+  assert.equal(h.watch.owes(h.repo), false);
+});
+
+test('no lead means nothing is owed, ever', () => {
+  const h = harness();
+  const lead = h.rows[0];
+  h.watch.postSystem(h.repo, 't1', 'a', { now: T0 });
+  deliver(h);
+  h.rows.length = 0; // the lead exits
+  h.watch.postSystem(h.repo, 't1', 'b', { now: T0 + 5_000 });
+  assert.equal(h.watch.owes(h.repo), false, 'no lead to owe it to');
+  h.watch.tick({ now: T0 + MIN });
+  h.rows.push(lead); // a lead comes back hours later
+  h.watch.tick({ now: T0 + 5 * 60 * MIN });
+  assert.deepEqual(h.nudges(), [], 'nothing turns up from before it existed');
+  assert.equal(h.roomTexts().length, 2, 'the room kept both lines');
+});
+
+test('a lead that leaves while a debt stands takes the debt with it', () => {
+  const h = harness();
+  const lead = h.rows[0];
+  h.watch.postSystem(h.repo, 't1', 'a', { now: T0 });
+  deliver(h);
+  h.watch.postSystem(h.repo, 't1', 'b', { now: T0 + 5_000 });
+  assert.equal(h.watch.owes(h.repo), true);
+  h.rows.length = 0;
+  h.watch.tick({ now: T0 + MIN });
+  assert.equal(h.watch.owes(h.repo), false);
+  h.rows.push(lead);
+  h.watch.tick({ now: T0 + 2 * MIN });
+  assert.deepEqual(h.nudges(), []);
+});
+
 test('no lead in the roster means no nudge, but the room line lands', () => {
   const h = harness();
   h.rows.length = 0; // the lead is gone
@@ -184,6 +273,24 @@ test('a sleeping lead holds one nudge, not one per event, however long it sleeps
   const held = store.held(store.leadFor(h.repo).name);
   assert.equal(held.length, 1, 'one nudge held, not twenty');
   assert.ok(held[0].text.startsWith(NUDGE_MARK));
+  assert.deepEqual(h.nudges(), [], 'nothing reached a pane queue');
+  store.stop();
+});
+
+test('a sleeping lead with a debt still holds at most one nudge', () => {
+  let store;
+  const h = harness({ asleep: (repo) => (store = sleepingLead(repo)) });
+  h.rows.length = 0;
+  const { name } = store.leadFor(h.repo);
+  h.watch.postSystem(h.repo, 't1', 'a', { now: T0 });
+  assert.equal(store.takeHeld(name).length, 1, 'held, then drained');
+  h.watch.postSystem(h.repo, 't1', 'b', { now: T0 + 5_000 });
+  assert.equal(h.watch.owes(h.repo), true, 'inside the floor: owed');
+  h.watch.postSystem(h.repo, 't1', 'c', { now: T0 + 10_000 });
+  for (let i = 1; i <= 30; i += 1) h.watch.tick({ now: T0 + i * 5_000 + 10_000 });
+  for (let i = 0; i < 10; i += 1) h.watch.postSystem(h.repo, 't1', `late ${i}`, { now: T0 + (5 + i) * MIN });
+  assert.equal(store.heldCount(name), 1, 'the debt was paid into the held list once, and the marker check held the rest');
+  assert.equal(h.watch.owes(h.repo), false);
   assert.deepEqual(h.nudges(), [], 'nothing reached a pane queue');
   store.stop();
 });
