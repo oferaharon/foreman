@@ -857,6 +857,11 @@ in front of the composer may and may not depend on. Evidence:
   Clear holds its widest word the way interrupt does, and the Terminal copy is never removed,
   only disabled.
   [team-machinery#the-interrupt-row-never-moves](docs/traps/team-machinery.md#the-interrupt-row-never-moves)
+- `server/watch.js` (`nudgeLead`, `tick`) — **An event inside the nudge's 60 s floor used
+  to be dropped without a trace, so a done-report could reach the lead never.** A waiting
+  marker covers later events; the floor does not, so it now sets `owed`, and `tick` pays it
+  through `nudgeLead` once — marker check first, sleeper `hold` intact, no lead forgives it.
+  [team-machinery#the-nudge-floor-dropped-events](docs/traps/team-machinery.md#the-nudge-floor-dropped-events)
 - `server/merge-queue.js` (`mergePaths`, `shaOf`) — **Cache a three-dot diff on both shas, not
   the branch tip alone.** `base...branch` changes its answer when *main* moves even though the
   branch tip did not, and main moves at every merge — this feature's whole subject.

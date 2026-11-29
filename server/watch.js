@@ -23,6 +23,7 @@ export const NUDGE_MARK = '[room]';
  */
 export function createTeamWatch({ registry, tasks, room, queue, readTeam, human = humanName, asleep = null }) {
   const lastNudge = new Map(); // repo -> ts
+  const owed = new Map(); // repo -> true: an event the floor deferred, not yet nudged
   const seen = new Map(); // task id -> { status, since, notified }
   const streaks = new Map(); // task id -> { text, count, flagged }
 
@@ -40,22 +41,54 @@ export function createTeamWatch({ registry, tasks, room, queue, readTeam, human 
    * minute all night, so the held list is checked for the marker exactly as the queue is.
    * One sleeping lead holds one nudge.
    */
+  /*
+   * **An event the floor drops is owed, not forgotten** (docs/traps/team-machinery.md,
+   * "The nudge floor dropped events"). The two guards are not alike. A marker still
+   * waiting covers every later event — the lead reads the room from its own cursor when
+   * the marker lands — so an event behind one owes nothing. The floor covers nothing: once
+   * the last nudge has been *delivered*, an event inside its 60 s used to return with no
+   * trace, and with no later event the lead never heard of it. A worker's done-report five
+   * seconds after a conflict line sat unread until a human noticed. So the floor now
+   * records the debt in `owed`, and `tick` — the poll that already runs every few seconds,
+   * not a timer per event — pays it through this same function once the floor expires, so
+   * the marker check and the sleeper's `hold` still decide. No lead pays everything off:
+   * the room keeps the line, as it always did, and nothing turns up hours later.
+   */
   function nudgeLead(repo, { now = Date.now() } = {}) {
     const lead = registry.list().find((s) => s.isLead && s.paneCwd === repo);
     const sleeper = lead?.paneId ? null : asleep?.leadFor(repo) ?? null;
-    if (!lead?.paneId && !sleeper) return; // no lead running — the room still has the line for later
-    if ((now - (lastNudge.get(repo) || 0)) < 60_000) return;
+    if (!lead?.paneId && !sleeper) {
+      owed.delete(repo);
+      return; // no lead running — the room still has the line for later
+    }
+    // The marker check comes before the floor: an event behind a waiting marker is
+    // covered by it, and must not be recorded as owed.
     const waiting = sleeper ? asleep.held(sleeper.name) : queue.list(lead.paneId);
-    if (waiting.some((item) => item.text.startsWith(NUDGE_MARK))) return;
+    if (waiting.some((item) => item.text.startsWith(NUDGE_MARK))) {
+      owed.delete(repo);
+      return;
+    }
+    if ((now - (lastNudge.get(repo) || 0)) < 60_000) {
+      owed.set(repo, true);
+      return;
+    }
     const { cursor } = room.read(repo, { since: 0, limit: 1 });
     const text = `${NUDGE_MARK} New team events (cursor ${cursor}). Use room_read and team_status, act on what you can, and surface to ${human(repo)} only what needs them.`;
     try {
       if (sleeper) asleep.hold(sleeper.name, text, { now });
       else queue.add(lead.paneId, text, { now });
       lastNudge.set(repo, now);
+      owed.delete(repo);
     } catch {
-      /* queue or held list full — the lead already has plenty to read */
+      /* queue or held list full — the lead already has plenty to read. Still owed: the
+         next tick tries again, which costs a failed add and nothing else. */
+      owed.set(repo, true);
     }
+  }
+
+  /** Pay what the floor deferred. Each call either sends, re-defers or forgives. */
+  function payOwed(now) {
+    for (const repo of [...owed.keys()]) nudgeLead(repo, { now });
   }
 
   function postSystem(repo, about, text, { now = Date.now(), alert = false, event = null } = {}) {
@@ -157,6 +190,7 @@ export function createTeamWatch({ registry, tasks, room, queue, readTeam, human 
     // map leaked task ids forever, harmlessly, but these records are bigger.
     for (const id of seen.keys()) if (!watched.has(id)) seen.delete(id);
     for (const id of streaks.keys()) if (!watched.has(id)) streaks.delete(id);
+    payOwed(now);
   }
 
   /**
@@ -199,9 +233,14 @@ export function createTeamWatch({ registry, tasks, room, queue, readTeam, human 
     return { stuck: seen.get(taskId)?.notified === true };
   }
 
+  /** Whether an event in `repo` is waiting on the floor for its nudge. For tests. */
+  function owes(repo) {
+    return owed.has(repo);
+  }
+
   function stop() {
     room.off('post', onPost);
   }
 
-  return { tick, nudgeLead, postSystem, flags, stop };
+  return { tick, nudgeLead, postSystem, flags, owes, stop };
 }
