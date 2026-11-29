@@ -453,3 +453,102 @@ test('Allow and Deny are classified by the same structural rule as Yes and No', 
   // A word that only starts with the letters is not the word.
   assert.deepEqual(kinds('Allowance', 'Deny (esc)'), ['other', 'deny']);
 });
+
+/*
+ * The v2.1.332 Bash box whose command is too tall for the pane. Real sandbox captures of one
+ * box — a thirteen-line command ending `rm -rf "$(cat .junk-target)"` — at 220×50, where it
+ * fits, and at 220×24 and 80×23, where Claude Code scrolls its head off screen and draws
+ * `↑ N more lines` between the last option and the footer. The `-attended` capture is the
+ * 220×24 box after one key: the countdown line is gone and the marker is not.
+ */
+const SCROLLED_RM = [
+  'prompt-bash-dangerous-rm-220x24.txt',
+  'prompt-bash-dangerous-rm-220x24-attended.txt',
+  'prompt-bash-dangerous-rm-80x23.txt',
+];
+const DANGER = /^│ Dangerous rm operation on statically-unresolvable target: command/;
+
+test('the dangerous-rm box that fits reads whole, countdown and all', () => {
+  const p = parsePrompt(fixture('prompt-bash-dangerous-rm.txt'));
+  assert.equal(p.title, 'Bash command');
+  assert.equal(p.subject, 'Run shell command');
+  assert.equal(p.question, 'Do you want to proceed?');
+  assert.deepEqual(
+    p.options.map((o) => [o.index, o.label, o.kind]),
+    [
+      [1, 'Yes', 'approve'],
+      [2, 'No', 'deny'],
+    ],
+  );
+  assert.equal(p.cursor, 1);
+  assert.equal(keyForOption(p, 1), '1');
+  assert.ok(p.detail.includes('│ rm -rf "$(cat .junk-target)"'));
+  assert.match(p.detail.at(-1), DANGER);
+  // The countdown is the box's chrome, not its content — and it starts with `⚠`, which
+  // used to stop the body walk and cost the title, the subject and the command.
+  assert.ok(!p.detail.some((l) => /automatically block/.test(l)));
+});
+
+test('a box scrolled behind `↑ N more lines` still reads, at 220×24 and 80×23', () => {
+  for (const name of SCROLLED_RM) {
+    const p = parsePrompt(fixture(name));
+    assert.ok(p, name);
+    assert.deepEqual(
+      p.options.map((o) => [o.index, o.label, o.kind]),
+      [
+        [1, 'Yes', 'approve'],
+        [2, 'No', 'deny'],
+      ],
+      name,
+    );
+    assert.equal(keyForOption(p, 1), '1', name);
+    assert.equal(p.question, 'Do you want to proceed?', name);
+    // The head is off screen, so nothing visible is named the title: the first visible line
+    // is a line of the command.
+    assert.equal(p.title, null, name);
+    assert.equal(p.subject, null, name);
+    assert.ok(p.detail.includes('│ rm -rf "$(cat .junk-target)"'), name);
+    assert.ok(p.detail.some((l) => DANGER.test(l)), name);
+    // At 80 columns the countdown wraps onto `up an unattended session`; both lines go.
+    assert.ok(!p.detail.some((l) => /automatically block|unattended session/.test(l)), name);
+    assert.ok(!p.detail.some((l) => /more lines/.test(l)), name);
+  }
+});
+
+test('the scroll marker is skipped only directly under the run, and only as `↑`', () => {
+  const src = fixture('prompt-bash-dangerous-rm-80x23.txt');
+  assert.match(src, /^ ↑ 7 more lines$/m);
+  // `↓` would say something is hidden *below* the options — which could be an option.
+  assert.equal(parsePrompt(src.replace('↑ 7 more lines', '↓ 7 more lines')), null);
+  // Inside the run it breaks contiguity, as any unnumbered line does.
+  const inside = src.replace(/^ ↑ 7 more lines\n/m, '').replace(/^( {3}2\. No)$/m, ' ↑ 7 more lines\n$1');
+  assert.equal(parsePrompt(inside), null);
+  // Two markers is not a shape Claude Code draws.
+  assert.equal(parsePrompt(src.replace('↑ 7 more lines', '↑ 7 more lines\n ↑ 7 more lines')), null);
+  // The singular is the same row.
+  assert.ok(parsePrompt(src.replace('↑ 7 more lines', '↑ 1 more line')));
+});
+
+test('a scrolled box with broader yeses still never reads one as the plain yes', () => {
+  const src = fixture('prompt-bash-broad.txt').replace(/^(\s*Esc to cancel)/m, ' ↑ 3 more lines\n$1');
+  assert.notEqual(src, fixture('prompt-bash-broad.txt'));
+  const p = parsePrompt(src);
+  assert.deepEqual(
+    p.options.map((o) => o.kind),
+    ['approve', 'approve-always', 'approve-mode', 'deny'],
+  );
+  assert.equal(p.title, null);
+});
+
+test('only the countdown sentence is let past the `⚠` that ends the body walk', () => {
+  const src = fixture('prompt-bash-dangerous-rm.txt');
+  const other = src.replace(
+    /⚠ Claude Code will automatically block this request in [^\n]*/,
+    '⚠ Something else entirely',
+  );
+  assert.notEqual(other, src);
+  // The walk stops at a `⚠` it does not know, exactly as before: no head is guessed at.
+  const p = parsePrompt(other);
+  assert.equal(p.title, null);
+  assert.deepEqual(p.detail, []);
+});

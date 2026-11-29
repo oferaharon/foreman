@@ -77,6 +77,51 @@ const RULE_RE = /^\s*[─╌━┄╭╰│╮╯]{3,}/;
 const TRANSCRIPT_RE = /^\s*[⏺✻✳✽❯⎿⚠]/;
 
 /**
+ * The box is taller than the pane, and Claude Code has scrolled its top off screen.
+ *
+ * MEASURED on v2.1.332, in the sandbox, on a Bash box whose command is thirteen lines long
+ * (`test/fixtures/prompt-bash-dangerous-rm-*.txt`): the box keeps its question, options and
+ * footer on screen and gives up its *top* instead, drawing one row between the last option
+ * and the footer that counts what it hid:
+ *
+ *    Do you want to proceed?
+ *    ❯ 1. Yes
+ *      2. No
+ *    ↑ 4 more lines                   <- the rule, the title, the subject, a divider
+ *    Esc to cancel · Tab to amend
+ *
+ * The count is exactly the box lines above the first visible one — 4 at 220×24, 7 at 80×23
+ * — so it is a function of height, not width: 220×50 draws the whole box and no row at all.
+ * The option walk broke on it, handed back an empty run and returned null, so the panel
+ * offered nothing and the lead's answer was refused as "not on a permission prompt" while
+ * the box counted down to blocking itself.
+ *
+ * Only the `↑` form, and only directly under the run. `↑` says what is missing is *above*
+ * the options — the box's own head — so every option is on screen and the 1..N check still
+ * proves the run is whole. A `↓` twin was not seen (`PageUp` and the arrows scroll nothing;
+ * the arrows move the cursor), and if one ever appears it would say something is missing
+ * *below* the run, which could be an option; that box stays unread. `OPTION_RE` is not
+ * touched — this row is skipped, never read as part of a label.
+ */
+const SCROLLED_RE = /^\s*↑\s+\d+\s+more lines?\s*$/;
+
+/**
+ * Claude Code's countdown for an unattended session, drawn inside the box between the body
+ * and the question — MEASURED on v2.1.332:
+ *
+ *    │ Dangerous rm operation on statically-unresolvable target: command substitution output
+ *    ⚠ Claude Code will automatically block this request in 1:31, to avoid holding up an unattended session
+ *
+ * It starts with `⚠`, which `TRANSCRIPT_RE` reads as the transcript above the box, so the
+ * body walk stopped there and the title, subject and command were all lost — on a box that
+ * otherwise parsed. It is chrome, not content: it changes every second, it wraps at 80
+ * columns (`up an unattended session` flush beneath it), and it vanishes at the first key
+ * pressed into the pane. So it is dropped the way `dropTip` drops the tip, and matched as
+ * narrowly — the literal sentence, anchored.
+ */
+const COUNTDOWN_RE = /^⚠\s+Claude Code will automatically block this request\b/;
+
+/**
  * A yes that changes the session's *mode* rather than granting one more rule. `switch to
  * auto mode` is the one seen in the wild; `bypass permissions` is the plan box's row of
  * the same shape, matched here so the day it appears on a permission box it is not a
@@ -217,7 +262,14 @@ const TIP_RE = /^Tip:\s/;
  * Edit and Create prompts offer `switch to accept edits` and get no tip — have the blank.
  */
 function dropTip(body) {
-  const at = body.findIndex((e) => TIP_RE.test(e.text));
+  // The countdown (`COUNTDOWN_RE`) is the same kind of thing — Claude Code's own notice,
+  // flush at the title's column, wrapping flush — and leaves by the same rule.
+  return dropNotice(dropNotice(body, TIP_RE), COUNTDOWN_RE);
+}
+
+/** One notice — its first line matching `re` — and its flush wrap, out of the body. */
+function dropNotice(body, re) {
+  const at = body.findIndex((e) => re.test(e.text));
   if (at < 0) return body;
   let end = at + 1;
   while (
@@ -313,9 +365,14 @@ export function parsePrompt(text) {
   const indentOf = (line) => line.length - line.trimStart().length;
   const options = [];
   let carry = []; // a wrapped tail, waiting for the option it belongs to
+  let scrolled = false; // the box's top is off screen — see `SCROLLED_RE`
   let i = footerIdx - 1;
   for (; i >= 0 && footerIdx - i < 24; i -= 1) {
     const line = lines[i];
+    if (!scrolled && !options.length && !carry.length && SCROLLED_RE.test(line)) {
+      scrolled = true;
+      continue;
+    }
     if (!line.trim()) {
       // A blank line between a tail and an option means it was never that option's tail.
       if (carry.length) break;
@@ -383,7 +440,7 @@ export function parsePrompt(text) {
       continue; // a section divider, keep walking
     }
     if (BOX_EDGE_RE.test(line)) break;
-    if (TRANSCRIPT_RE.test(line)) break;
+    if (TRANSCRIPT_RE.test(line) && !COUNTDOWN_RE.test(line.trim())) break;
     if (line.trim()) {
       bodyLines.unshift({ text: line.trim(), indent: indentOf(line), gapAbove: false });
     } else if (bodyLines.length) {
@@ -393,13 +450,17 @@ export function parsePrompt(text) {
 
   const body = (footerless ? joinTitle(bodyLines) : dropTip(bodyLines)).map((e) => e.text);
 
-  const title = body[0] || null;
-  const subject = body[1] || null;
+  // A scrolled box's head is off screen, so its first visible line is whatever the scroll
+  // left at the top — a line of the command, as often as not. Naming that the title would
+  // be showing something wrong; every visible line goes to `detail` and both cards fall
+  // back to their own word for the head.
+  const title = scrolled ? null : body[0] || null;
+  const subject = scrolled ? null : body[1] || null;
 
   return {
     title,
     subject,
-    detail: body.slice(2),
+    detail: scrolled ? body : body.slice(2),
     question,
     options,
     cursor: options.find((o) => o.selected)?.index ?? null,

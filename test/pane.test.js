@@ -154,6 +154,10 @@ test('the Claude in Chrome box is a decision too, though it draws no footer', ()
     'prompt-chrome-two.txt',
     'prompt-chrome-two-80x23.txt',
     'prompt-chrome-two-narrow.txt',
+    'prompt-bash-dangerous-rm.txt',
+    'prompt-bash-dangerous-rm-220x24.txt',
+    'prompt-bash-dangerous-rm-220x24-attended.txt',
+    'prompt-bash-dangerous-rm-80x23.txt',
   ]) {
     const state = parsePane(fixture(name));
     assert.equal(state.state, 'needs-decision', name);
