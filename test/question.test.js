@@ -71,6 +71,10 @@ test('everything that is not a question box is refused', () => {
     'prompt-chrome-two.txt',
     'prompt-chrome-two-80x23.txt',
     'prompt-chrome-two-narrow.txt',
+    'prompt-bash-dangerous-rm.txt',
+    'prompt-bash-dangerous-rm-220x24.txt',
+    'prompt-bash-dangerous-rm-220x24-attended.txt',
+    'prompt-bash-dangerous-rm-80x23.txt',
     'pane-idle.txt',
     'pane-working.txt',
   ]) {

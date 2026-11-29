@@ -305,6 +305,12 @@ pane width every one of them depends on. Evidence:
   the footer's stand-in only as the very last line; `OPTION_RE` stays strict, and a qualified
   `Allow` is a broader yes like a qualified `Yes`.
   [pane-parsers#the-chrome-box-has-no-footer](docs/traps/pane-parsers.md#the-chrome-box-has-no-footer)
+- `server/permission.js` (`SCROLLED_RE`, `COUNTDOWN_RE`, `dropNotice`) ·
+  `test/fixtures/prompt-bash-dangerous-rm*.txt` — **A permission box taller than the pane
+  keeps its options, gives up its top, and draws `↑ N more lines` under the run — MEASURED on
+  v2.1.332; it read as no prompt at all.** Skipped only under the run and only as `↑`; a
+  scrolled box names no title; the `⚠ … automatically block` countdown is chrome, dropped.
+  [pane-parsers#a-box-taller-than-the-pane-scrolls-its-head-away](docs/traps/pane-parsers.md#a-box-taller-than-the-pane-scrolls-its-head-away)
 - `server/permission.js` (`parsePrompt`) · `server/tmux.js` (`DECISION_RE`) — **Permission
   prompts never reach the transcript.** Both are gated on the composer being absent, or a diff
   of the fixtures reads as a live box.

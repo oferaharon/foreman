@@ -140,6 +140,60 @@ which is the end-to-end proof. Raising the three-option box needs no Allow first
 `navigate` call with an explicit tab id goes straight to it. The mode line the box hides
 reads `⏸ manual mode on`, which `MODES` already knew; it was never a suspect in the end.
 
+## A box taller than the pane scrolls its head away
+
+**A permission box taller than the pane keeps its options and gives up its top, and draws
+`↑ N more lines` between the last option and the footer — MEASURED on v2.1.332, in the
+sandbox.** Found live: a worker's Bash command ending `rm -rf "$(cat …)"` raised Claude Code's
+`Dangerous rm operation on statically-unresolvable target` box, the room said "blocked on a
+permission prompt", and the lead's answer came back "not on a permission prompt with that
+option" until the box blocked itself on its own countdown. The option walk climbs from the
+footer and stops at the first line that is neither an option nor an aligned tail, so it met
+the marker first, returned an empty run, and `parsePrompt` answered null. Nothing about the
+two-option floor or the 1..N check was wrong; the run was simply never reached.
+
+    │ Dangerous rm operation on statically-unresolvable target: command substitution output
+    ⚠ Claude Code will automatically block this request in 1:31, to avoid holding up an unattended session
+
+
+    Do you want to proceed?
+    ❯ 1. Yes
+      2. No
+    ↑ 4 more lines                  <- the rule, `Bash command`, `Run shell command`, a divider
+    Esc to cancel · Tab to amend
+
+Four captures of one thirteen-line command (`test/fixtures/prompt-bash-dangerous-rm*.txt`),
+and what they settle:
+
+- **It is height, not width.** 220×50 draws the whole box and no marker; 220×24 says
+  `↑ 4 more lines` and 80×23 `↑ 7 more lines`. The count is exactly the box lines above the
+  first one visible. Same lesson as the `/model` window (CLAUDE.md, *Working here*): a wide
+  capture proves nothing here.
+- **The options are always whole.** The box gives up its head, never its run, so the marker
+  says only "the top is missing" — the 1..N check still proves every option is on screen.
+  `SCROLLED_RE` is therefore skipped **only** directly under the run and **only** as `↑`. No
+  `↓` twin was seen (`PageUp` scrolls nothing, the arrows move the cursor and wrap), and a
+  `↓` would say something below the run is missing — which could be an option — so that box
+  stays unread. `OPTION_RE` is untouched; the row is skipped, never read as a label.
+- **The head is not on screen, so nothing visible is called the title.** The first visible
+  line of a scrolled box is whatever the scroll left there — at 80×23 it is `│ git status
+  --short`. So a scrolled box reads `title: null`, `subject: null`, every visible line in
+  `detail`, and both cards fall back to their own word for the head. Prefer showing nothing.
+- **The countdown line cost the title even on the box that fit.** It begins with `⚠`, which
+  `TRANSCRIPT_RE` reads as the transcript above the box, so the body walk stopped there and
+  the 220×50 box — the shape the 2026-11-27 `rmdir` box had, which *was* answerable — parsed
+  with no title, subject or command. The countdown is chrome: it changes every second, wraps
+  at 80 columns onto a flush `up an unattended session`, and vanishes at the first key pressed
+  into the pane (the `-attended` capture; the marker stays). It is let past the `⚠` stop by
+  its literal anchored sentence and dropped with its wrap by the same rule as the tip
+  (`dropNotice`); any other `⚠` line still ends the walk.
+
+Proved end to end on a scratch panel: the 80×23 box re-raised, read as `Yes`/`No` through
+`/api/sessions`, answered `{option: 1, expectLabel: "Yes"}` through
+`POST /api/sessions/:id/answer`, and the command ran. `parsePane` already called the unread
+box `needs-decision` (its `DECISION_RE` matches `Do you want to`), so `assertNotBlocked` was
+never fooled; it was only the answer that could not be given.
+
 ## Permission prompts never reach the transcript
 
 **Permission prompts never reach the transcript.** The pane is the only source — and the
