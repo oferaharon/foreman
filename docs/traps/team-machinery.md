@@ -310,6 +310,10 @@ event, because the lead reads the room from its own cursor when that marker land
 it was simply dropped, and if no later event arrived the lead was never told. Seen twice in
 one day — the first time a done-report landed about five seconds after a conflict line that
 had nudged the lead, and stayed unread until a human noticed the worker had gone idle.
+Four misses in one week, all the same shape; the one with exact timestamps is a worker's
+status line that nudged, then that worker's `report: review` line **5,454 ms** later that
+produced nothing, until the maintainer told the lead the worker was idle. That interval is
+pinned as its own test ("the live miss").
 
 The fix keeps both guards and the one-marker, one-floor rule. The marker check now runs
 *before* the floor, so an event behind a waiting marker owes nothing; an event the floor

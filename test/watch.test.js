@@ -183,6 +183,27 @@ test('an event inside the floor after a delivered nudge is owed, and tick pays i
   assert.equal(h.nudges().length, 1, 'a paid debt is not paid twice');
 });
 
+test('the live miss: a done-report 5.454 s after a status line that nudged', () => {
+  // Measured in a team room: a worker's status line nudged the lead, its `report: review`
+  // line landed 5,454 ms later and produced nothing, and a human had to say the worker was
+  // idle. Both lines arrive the way a worker's posts do — room.post, then nudgeLead.
+  const h = harness();
+  const A = T0;
+  const B = A + 5_454;
+  h.room.post(h.repo, { from: 't1', to: 'lead', kind: 'status', text: 'halfway' }, { now: A });
+  h.watch.nudgeLead(h.repo, { now: A });
+  assert.equal(deliver(h), 1, 'the status line nudged, and the lead took it');
+  h.room.post(h.repo, { from: 't1', to: 'lead', kind: 'status', report: 'review', text: 'done' }, { now: B });
+  h.watch.nudgeLead(h.repo, { now: B });
+  assert.deepEqual(h.nudges(), [], 'inside the floor');
+  assert.equal(h.watch.owes(h.repo), true, 'the done-report is owed');
+  // The 5 s poll: the first tick at or past A + 60 s pays it.
+  for (let t = B + 5_000; t < A + MIN; t += 5_000) h.watch.tick({ now: t });
+  assert.deepEqual(h.nudges(), [], 'not before the floor expires');
+  h.watch.tick({ now: A + MIN + 4_000 });
+  assert.equal(h.nudges().length, 1, 'one nudge for the done-report');
+});
+
 test('several events inside one floor owe one nudge between them', () => {
   const h = harness();
   h.watch.postSystem(h.repo, 't1', 'a', { now: T0 });
