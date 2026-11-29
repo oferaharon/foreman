@@ -8,7 +8,7 @@ import test from 'node:test';
  * the environment before the import — the same shape `gc.test.js` uses.
  */
 process.env.FOREMAN_STATE_DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'foreman-uploads-'));
-const { saveUpload, saveImage, IMAGES_DIR, resolveImage } = await import('../server/uploads.js');
+const { saveUpload, saveImage, IMAGES_DIR, resolveImage, pruneImages } = await import('../server/uploads.js');
 
 test.after(() => fs.rmSync(process.env.FOREMAN_STATE_DIR, { recursive: true, force: true }));
 
@@ -17,6 +17,13 @@ const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
   'base64',
 );
+
+/** All ASCII on purpose: it passes every check the text acceptor makes. */
+const PDF = Buffer.from(
+  '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n',
+  'latin1',
+);
+const MB25 = 25 * 1024 * 1024;
 
 let stamp = 1_700_000_000_000;
 const next = () => (stamp += 1);
@@ -124,4 +131,71 @@ test('safeStem is unchanged — text rides the same sanitising images already go
 
 test('saveImage is still exported, and is the same function', () => {
   assert.equal(saveImage, saveUpload, 'the old name is an alias, not a second implementation');
+});
+
+test('a PDF is accepted by its signature and saved as .pdf', async () => {
+  const saved = await saveUpload(PDF, 'walk-sheet.pdf', next());
+
+  assert.equal(saved.ext, 'pdf');
+  assert.equal(saved.kind, 'pdf');
+  assert.equal(saved.bytes, PDF.length);
+  assert.match(path.basename(saved.path), /^\d+-walk-sheet\.pdf$/);
+  assert.equal(path.dirname(saved.path), IMAGES_DIR, 'the folder images land in');
+  assert.deepEqual(written(saved), PDF, 'byte for byte');
+});
+
+test('binary PDF bytes are not asked to be UTF-8, and need no help from the name', async () => {
+  const body = Buffer.concat([PDF, Buffer.from([0x00, 0x80, 0xff])]);
+  const saved = await saveUpload(body, 'pasted', next());
+  assert.match(path.basename(saved.path), /^\d+-pasted\.pdf$/);
+  assert.deepEqual(written(saved), body);
+});
+
+test('PDF bytes named .txt or .md are saved as .pdf: the signature is asked before the name', async () => {
+  for (const name of ['notes.txt', 'notes.md']) {
+    const saved = await saveUpload(PDF, name, next());
+    assert.equal(saved.kind, 'pdf');
+    assert.match(path.basename(saved.path), /^\d+-notes\.pdf$/);
+  }
+});
+
+test('an image named .pdf is still an image', async () => {
+  const saved = await saveUpload(PNG, 'screenshot.pdf', next());
+  assert.equal(saved.ext, 'png');
+  assert.equal(saved.kind, 'image');
+});
+
+test('a PDF is capped at 25MB, not at the text cap', async () => {
+  const big = Buffer.alloc(MB25 + 1, 0x20);
+  PDF.copy(big);
+  await rejects(big, 'huge.pdf', /PDF is larger than 25MB/);
+  await rejects(big, 'huge.txt', /PDF is larger than 25MB/);
+
+  const saved = await saveUpload(big.subarray(0, MB25), 'big.pdf', next());
+  assert.equal(saved.bytes, MB25);
+});
+
+test('only the exact signature at byte 0 makes a PDF', async () => {
+  const binary = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
+  await rejects(binary, 'renamed.pdf', /PDF/);
+  await rejects(Buffer.from('plain words, no header\n'), 'words.pdf', /PDF/);
+  await rejects(Buffer.concat([Buffer.from([0x00]), PDF]), 'offset.pdf', /PDF/);
+  await rejects(Buffer.from('%PDF 1.4 without the dash\n'), 'nodash.pdf', /PDF/);
+
+  // A text file that only mentions the header is still text.
+  const saved = await saveUpload(Buffer.from('\n%PDF-1.4 is how one opens\n'), 'about.md', next());
+  assert.equal(saved.kind, 'text');
+});
+
+test('the weekly prune sweeps a PDF like anything else in the folder', async () => {
+  const old = await saveUpload(PDF, 'stale.pdf', next());
+  const fresh = await saveUpload(PDF, 'fresh.pdf', next());
+  const now = Date.now();
+  const then = new Date(now - 8 * 24 * 3600_000);
+  fs.utimesSync(old.path, then, then);
+
+  await pruneImages(now);
+
+  assert.equal(resolveImage(path.basename(old.path)), null);
+  assert.ok(resolveImage(path.basename(fresh.path)));
 });

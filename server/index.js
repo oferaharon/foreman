@@ -524,19 +524,20 @@ function statusAccount(body) {
 /* -------------------------------------------------------------- uploads --- */
 
 /**
- * Take a pasted or dropped image or text file and hand back a path. The panel puts that
+ * Take a pasted or dropped image, PDF or text file and hand back a path. The panel puts that
  * path in the message, which is exactly what dropping a file into the terminal does today.
  *
  * **The content-type list here is a body-parser filter, never the gate.** Browsers report
  * an *empty* `File.type` for a `.md` often enough that gating on it would refuse the most
  * ordinary case, and an empty type is what the client sends as `application/octet-stream`
  * — so this list is deliberately wide and `saveUpload` decides, on magic bytes for an
- * image and on extension plus a strict UTF-8 read for text. Anything this parser lets
- * through and that refuses is a 400 with the reason.
+ * image or a PDF and on extension plus a strict UTF-8 read for text. Anything this parser
+ * lets through and that refuses is a 400 with the reason. A type missing from the list
+ * never reaches it: the body is not read and the answer is "Empty upload".
  */
 app.post(
   '/api/upload',
-  express.raw({ type: ['image/*', 'text/*', 'application/octet-stream'], limit: '25mb' }),
+  express.raw({ type: ['image/*', 'text/*', 'application/pdf', 'application/octet-stream'], limit: '25mb' }),
   async (req, res) => {
     try {
       // The header is percent-encoded so spaces and unicode survive the transport.
@@ -556,8 +557,9 @@ app.post(
 
 /**
  * Thumbnails for the composer's attachment strip. It serves anything in the upload folder,
- * text files included, but only images are ever *asked* for — a text chip draws a glyph
- * rather than fetching the file, so nothing here needs to know which kind it is holding.
+ * PDFs and text files included, each under the content type its extension names, but only
+ * images are ever *asked* for — the other chips draw a glyph rather than fetching the file,
+ * so nothing here needs to know which kind it is holding.
  */
 app.get('/api/image/:name', (req, res) => {
   const file = resolveImage(req.params.name);
