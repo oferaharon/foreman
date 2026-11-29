@@ -796,15 +796,15 @@ created — with a bounded walk as the fallback. Matching is subsequence-based, 
 finds `server/tmux.js`, and scoring favours the basename over deep paths that merely
 contain the letters.
 
-### Images and text files
+### Images, PDFs and text files
 
-Paste or drop an image — or a `.txt` or `.md` file — onto the composer. The panel saves it
+Paste or drop an image — or a PDF, or a `.txt` or `.md` file — onto the composer. The panel saves it
 to `~/.foreman/images/` and drops the **path** into your message — which is exactly
 what happens when you drop a file onto the terminal today: the path arrives as text,
-Claude Code calls `Read`, and the tool result carries the image or the file's text.
+Claude Code calls `Read`, and the file's contents come back to the session.
 
 The composer shows a chip — a thumbnail for an image, a document glyph and the size for a
-text file, then your original filename and an `x` to remove — rather than a long path, so
+PDF or a text file, then your original filename and an `x` to remove — rather than a long path, so
 the box keeps holding your words. The path is substituted in at send time, ahead of your
 text, the way a dropped file leads in the terminal. Pending attachments are per session and
 survive switching away and reloading; a failed send puts them back.
@@ -822,11 +822,15 @@ Filenames are reduced to a safe basename, and anything older than a week is prun
 startup.
 
 **What gets in.** Images are validated by magic bytes (PNG/JPEG/GIF/WebP, never the
-client's content-type), 25MB cap. Text is validated by extension — `.txt` or `.md` — plus
-a strict UTF-8 read and a refusal of any NUL byte, capped at **1MB**, because a text file
-is read straight into a context window and a giant one spends it. Where the two disagree,
-the **bytes win**: a real PNG named `notes.txt` is saved as a `.png`. Anything else is
-refused with a message saying what is accepted.
+client's content-type), 25MB cap. A PDF is validated by its signature, `%PDF-` as the
+first five bytes, under the same 25MB cap (Claude Code v2.1.332 reads a whole PDF only up
+to 20MB; above that it has to ask for page ranges). Text is validated by extension —
+`.txt` or `.md` — plus a strict UTF-8 read and a refusal of any NUL byte, capped at
+**1MB**, because a text file is read straight into a context window and a giant one spends
+it. Where bytes and name disagree, the **bytes win**: a real PNG named `notes.txt` is
+saved as a `.png`, and a PDF named that way as a `.pdf` — which also means a text file
+that happens to begin `%PDF-` is taken for a PDF. Anything else is refused with a message
+saying what is accepted. The phone view has no upload.
 
 > Text files land in the *same* folder as images on purpose. Sessions in **manual**
 > permission mode will ask before reading from that folder, since it sits outside the

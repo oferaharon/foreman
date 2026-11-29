@@ -4305,16 +4305,17 @@ const BINDING_MARK = {
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /**
- * Whether an attachment is a text file, asked of the name the server saved it under.
+ * Whether an attachment is a document — a PDF or a text file, anything with no thumbnail —
+ * asked of the name the server saved it under.
  *
  * **Derived, never stored.** The saved name carries the extension because `Read` needs it
  * to, so the fact is already on disk and on every attachment record — including the ones
  * `localStorage` was holding before text uploads existed, which is why nothing had to be
  * migrated. A `kind` field beside the name would be a second spelling of one fact, and the
- * day the two disagreed the chip would draw a thumbnail of a text file.
+ * day the two disagreed the chip would draw a thumbnail of a document.
  */
-const TEXT_UPLOAD_RE = /\.(txt|md)$/i;
-const isTextName = (name) => TEXT_UPLOAD_RE.test(String(name || ''));
+const DOC_UPLOAD_RE = /\.(pdf|txt|md)$/i;
+const isDocName = (name) => DOC_UPLOAD_RE.test(String(name || ''));
 
 /** Sizes for a chip: short enough to sit beside a filename in 15rem. Also the settings
  *  list's per-bot disk use, which is where the gigabyte step earns its place — ninety days of
@@ -16678,7 +16679,7 @@ function createPane(slot, host) {
     });
     ta.addEventListener('blur', () => setTimeout(closeCompletion, 120));
 
-    // Paste or drop an image, a `.txt` or a `.md` and the path lands in the message — the
+    // Paste or drop an image, a PDF, a `.txt` or a `.md` and the path lands in the message — the
     // same thing that happens when you drop a file onto the terminal. Pasted *text* never
     // comes through here: it carries no files, so this returns and the textarea keeps it.
     ta.addEventListener('paste', (e) => {
@@ -19047,10 +19048,10 @@ function createPane(slot, host) {
   }
 
   /**
-   * Images by their reported type, text files by their name — and the asymmetry is the
-   * server's, not a shortcut here: a browser reports an empty `File.type` for a `.md` often
-   * enough that a type test would refuse the ordinary case. The server re-decides both,
-   * on magic bytes and on a strict UTF-8 read, so this is a filter and not a gate.
+   * Images by their reported type, documents by their name (a PDF by either) — a browser
+   * reports an empty `File.type` for a `.md` often enough that a type test would refuse the
+   * ordinary case. The server re-decides all of it, on magic bytes for an image or a PDF
+   * and on a strict UTF-8 read for text, so this is a filter and not a gate.
    *
    * **Only real files, which is what keeps pasted *text* out of it.** `dt.files` is empty
    * when you paste a paragraph — that arrives as a string item — so the textarea gets it,
@@ -19059,7 +19060,9 @@ function createPane(slot, host) {
    */
   function attachableFiles(dt) {
     if (!dt) return [];
-    return [...(dt.files || [])].filter((f) => f.type?.startsWith('image/') || isTextName(f.name));
+    return [...(dt.files || [])].filter(
+      (f) => f.type?.startsWith('image/') || f.type === 'application/pdf' || isDocName(f.name),
+    );
   }
 
   /**
@@ -19092,7 +19095,7 @@ function createPane(slot, host) {
         state.attachments[sessionId] = [
           ...attachmentsFor(sessionId),
           // The original name is what you recognise; the path is plumbing. `bytes` is only
-          // drawn on a text chip, which has no thumbnail to say how much file this is.
+          // drawn on a document chip, which has no thumbnail to say how much file this is.
           { path: body.path, name: body.name, label: file.name || body.name, bytes: body.bytes },
         ];
         persistDrafts();
@@ -19106,7 +19109,7 @@ function createPane(slot, host) {
     }
   }
 
-  /** The strip of pending images above the textarea. */
+  /** The strip of pending attachments above the textarea. */
   function renderAttachments() {
     if (!composerEl?.strip) return;
     const list = attachmentsFor(view.selected);
@@ -19118,7 +19121,7 @@ function createPane(slot, host) {
       const chip = document.createElement('div');
       chip.className = 'attach';
 
-      if (isTextName(a.name)) {
+      if (isDocName(a.name)) {
         chip.append(docGlyph());
       } else {
         const thumb = document.createElement('img');
@@ -19134,9 +19137,9 @@ function createPane(slot, host) {
       name.title = a.path;
       chip.append(name);
 
-      // Only on a text chip: a thumbnail already says roughly how much file there is, and
+      // Only on a document chip: a thumbnail already says roughly how much file there is, and
       // a size beside every image would be new furniture on a strip that reads fine now.
-      const size = isTextName(a.name) ? shortBytes(a.bytes) : '';
+      const size = isDocName(a.name) ? shortBytes(a.bytes) : '';
       if (size) {
         const bytes = document.createElement('span');
         bytes.className = 'attach-bytes';

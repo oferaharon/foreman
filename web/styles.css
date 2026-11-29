@@ -4513,7 +4513,7 @@ body.pin-reordering * { cursor: grabbing !important; }
 }
 
 /*
- * A text file's chip where an image's has its thumbnail. Same 1.5rem box, so a strip
+ * A document's glyph (a PDF or a text file) where an image chip has its thumbnail. Same 1.5rem box, so a strip
  * holding one of each keeps a single row height and nothing steps sideways.
  */
 .attach-doc {
@@ -4532,7 +4532,7 @@ body.pin-reordering * { cursor: grabbing !important; }
   white-space: nowrap;
 }
 
-/* Only a text chip carries one — a thumbnail already says how much file there is. */
+/* Only a document chip carries one — a thumbnail already says how much file there is. */
 .attach-bytes {
   font-family: var(--mono);
   font-size: 0.65rem;
