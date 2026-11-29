@@ -8,8 +8,9 @@ import { STATE_DIR } from './config.js';
  *
  * Dropping a file into the terminal types its path, and Claude Code reads it — verified:
  * the path arrives as user text, Claude calls `Read`, and the tool result carries an
- * image block. `Read` takes a PDF by its path the same way. So the panel does the same thing: save the bytes, send the path. No new
- * concept, and the transcript stays readable instead of carrying megabytes of base64.
+ * image block. `Read` takes a PDF by its path the same way. So the panel does the same
+ * thing: save the bytes, send the path. No new concept, and the message stays readable
+ * instead of carrying megabytes of base64.
  *
  * Files land outside any repo so a pasted screenshot never shows up in `git status`.
  *
@@ -31,9 +32,12 @@ import { STATE_DIR } from './config.js';
  * text file that *begins* with those five bytes is saved as a `.pdf`, held to the PDF cap
  * rather than the text one, and never asked whether it is UTF-8. There is no telling the two
  * apart from the front — an all-ASCII PDF is a perfectly good UTF-8 file — and a guess the
- * other way would save real PDFs as text. It is accepted because it takes a file that opens
- * on another format's header (a leading blank line is enough to be text again), and because
- * the saved name is on the chip. The GIF and WebP checks read ASCII too (`GIF8`, `RIFF` and
+ * other way would save real PDFs as text. It is accepted because it takes a text file that
+ * opens on another format's header (a leading blank line makes it text again), and because
+ * the failure is loud and survivable — MEASURED on Claude Code v2.1.332: `Read` sends it as
+ * a document, the API refuses it, the session says the document could not be processed and
+ * was removed, and it carries on (here by reading the bytes from a shell). The GIF and WebP
+ * checks read ASCII too (`GIF8`, `RIFF` and
  * `WEBP`), so a text file spelling those in those places is likewise taken for an image;
  * only PNG and JPEG open on a byte no UTF-8 file can.
  */
@@ -41,7 +45,11 @@ import { STATE_DIR } from './config.js';
 export const IMAGES_DIR = path.join(STATE_DIR, 'images');
 
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
-/** The image cap, which is also the body parser's limit on `/api/upload`. */
+/**
+ * The image cap, which is also the body parser's limit on `/api/upload`. It is wider than
+ * `Read`'s own whole-file limit — MEASURED on v2.1.332, a 23.8MB PDF is refused with "PDF
+ * file exceeds maximum allowed size of 20MB" and then read by passing `pages`.
+ */
 const MAX_PDF_BYTES = MAX_IMAGE_BYTES;
 /**
  * A text file is read straight into a context window, so this cap is about what a session
@@ -139,7 +147,7 @@ export async function saveUpload(buf, originalName, stamp) {
   return { path: file, bytes: buf.length, ext, kind: image ? 'image' : pdf ? 'pdf' : 'text' };
 }
 
-/** What this was called before it took anything but images. Kept so no caller breaks on the rename. */
+/** What this was called when it took only images. Kept so no caller breaks on the rename. */
 export { saveUpload as saveImage };
 
 /** Housekeeping so a year of pasted screenshots doesn't quietly pile up. */

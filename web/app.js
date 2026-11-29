@@ -4312,7 +4312,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
  * to, so the fact is already on disk and on every attachment record — including the ones
  * `localStorage` was holding before text uploads existed, which is why nothing had to be
  * migrated. A `kind` field beside the name would be a second spelling of one fact, and the
- * day the two disagreed the chip would draw a thumbnail of a text file.
+ * day the two disagreed the chip would draw a thumbnail of a document.
  */
 const DOC_UPLOAD_RE = /\.(pdf|txt|md)$/i;
 const isDocName = (name) => DOC_UPLOAD_RE.test(String(name || ''));

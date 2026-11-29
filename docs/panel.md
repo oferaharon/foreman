@@ -822,14 +822,15 @@ Filenames are reduced to a safe basename, and anything older than a week is prun
 startup.
 
 **What gets in.** Images are validated by magic bytes (PNG/JPEG/GIF/WebP, never the
-client's content-type), 25MB cap. A PDF is validated by its signature, `%PDF-` as the first
-five bytes, under the same 25MB cap. Text is validated by extension — `.txt` or `.md` — plus
-a strict UTF-8 read and a refusal of any NUL byte, capped at **1MB**, because a text file
-is read straight into a context window and a giant one spends it. Where bytes and name
-disagree, the **bytes win**: a real PNG named `notes.txt` is saved as a `.png`, and a PDF
-named that way as a `.pdf` — which also means a text file that happens to begin `%PDF-` is
-taken for a PDF. Anything else is refused with a message saying what is accepted. The phone
-view has no upload.
+client's content-type), 25MB cap. A PDF is validated by its signature, `%PDF-` as the
+first five bytes, under the same 25MB cap (Claude Code v2.1.332 reads a whole PDF only up
+to 20MB; above that it has to ask for page ranges). Text is validated by extension —
+`.txt` or `.md` — plus a strict UTF-8 read and a refusal of any NUL byte, capped at
+**1MB**, because a text file is read straight into a context window and a giant one spends
+it. Where bytes and name disagree, the **bytes win**: a real PNG named `notes.txt` is
+saved as a `.png`, and a PDF named that way as a `.pdf` — which also means a text file
+that happens to begin `%PDF-` is taken for a PDF. Anything else is refused with a message
+saying what is accepted. The phone view has no upload.
 
 > Text files land in the *same* folder as images on purpose. Sessions in **manual**
 > permission mode will ask before reading from that folder, since it sits outside the
