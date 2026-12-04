@@ -30,6 +30,8 @@ against `.room-panel`, so it never reflows the list under the reader), exists on
 muted ink, no accent, no motion. The counter is floored at zero on purpose: a full `room`
 frame can *shrink* the list, and a negative count would hide a hint that was due.
 
+*Guards:* `web/app.js` (`renderRoom`, `pinRoom`, `pinRooms`).
+
 ## A room line's colour
 
 **A room line's colour is keyed on what the poster said it is, never on how it reads.**
@@ -113,6 +115,8 @@ scrolled band archived by a request from the page: without that, `scrollTop` wen
 control held `scrollTop` exactly either way, because disabling the button for the request
 drops its focus.
 
+*Guards:* `web/rooms-band.js` (`patchBand`, `place`).
+
 ## A clamp that can't be measured
 
 **A clamp that can't be measured can't be trusted.** `-webkit-line-clamp` is what the room
@@ -123,6 +127,8 @@ hiding them. The overflow test is `scrollHeight > clientHeight`; discard the lin
 those two are equal, every entry reads as fitting, and the control silently stops
 appearing on exactly the entries that need it. Add the property the day it can be measured,
 not the day it parses.
+
+*Guards:* `web/styles.css` (`.room-clamp`).
 
 ## A list painted at build time
 
@@ -281,3 +287,5 @@ What reasoning gets wrong about it, and every one of these is load-bearing:
 The composer's `@` menu still types a name **into** the body and the send still carries
 `{text}` and nothing else — the server's parse of that body is what narrows. It is not the
 retired peer-message picker, which chose a destination client-side and lifted the token out.
+
+*Guards:* `server/rooms-line.js` (`addressing`, `deliveryFor`, `memberLabel`) · `server/room-header.js` (`readRoomDelivery`) · `POST /api/rooms/:id/post`.

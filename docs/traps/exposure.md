@@ -32,6 +32,8 @@ name. `validateConfigPatch` refuses it by name with that reason (`PREFIX_REFUSAL
 of the generic unknown-key refusal, because a person who tries it deserves the *why* rather
 than "not a key". The modal shows it read-only with the same sentence on hover.
 
+*Guards:* `server/settings-file.js` (`isLoopbackRemote`, `validateConfigPatch`, `PREFIX_REFUSAL`) · `PATCH /api/config` · `web/app.js` (the settings modal).
+
 ## A settings write merges; a boot read does not
 
 **A settings write merges; a boot read does not.** `readConfigFile` answers `{}` for a file
@@ -69,6 +71,8 @@ it back on loopback silently. It now rides in the LaunchAgent's own job environm
 (`npm run restart-panel`). `npm start` by hand still binds loopback only — correct and
 expected, because the panel that matters isn't the one `npm start` starts.
 
+*Guards:* `server/config.js` (`HOST`, `HOST_SOURCE`) · `server/settings-file.js` (`bindHost`).
+
 ## The installer must not hardcode the bind
 
 **The installer must not hardcode the bind, and the panel records the one it is actually
@@ -88,6 +92,8 @@ comes up perfectly, on loopback, with nothing in any log and a phone that has si
 answering. If the seeding is ever removed, doing the rename and the reinstall in one sitting
 is the only thing left guarding that. `server/settings-file.js` is the module and its header
 is the long version.
+
+*Guards:* `server/install-agent.js` (`jobEnvironment`) · `server/settings-file.js` (`seedConfigFile`, `resolveBindHost`).
 
 ## Two node servers can bind the same port at once
 
@@ -109,6 +115,8 @@ check that does not detect this. Anything answering there means refuse and
 contract with the plist's `KeepAlive: {SuccessfulExit: false}` (`install-agent.js`) — 0
 means "I deliberately declined to start", not a crash, so launchd stands down instead of
 looping.
+
+*Guards:* `server/index.js` (`portAnswering`, the boot block before `server.listen`) · `server/install-agent.js` (`KeepAlive`).
 
 ## A WebSocket handshake is exempt from CORS
 

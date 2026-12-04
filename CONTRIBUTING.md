@@ -10,8 +10,9 @@ why the rules below are rules rather than preferences.
 ## Where a new trap goes
 
 `CLAUDE.md`'s Traps section is an **index**, not the evidence. Every entry is one line: the
-surface first so it can be grepped, then the trap's conclusion in bold, then a plain
-markdown link into `docs/traps/`. The measurement that proves it — the capture, the
+files the trap guards first, by full path so it can be grepped, then the trap's conclusion
+in bold, then a plain markdown link into `docs/traps/`. The functions, routes and fixtures
+it guards go on a `*Guards:*` line at the end of the trap's own section. The measurement that proves it — the capture, the
 version, the widths, the numbers — goes in the trap file, which is opened only by whoever
 is about to touch that code. The whole file is read by every session started in this
 folder before it knows what it is about to do; that is how it reached 200 KB.
@@ -21,9 +22,10 @@ file its subsystem already has, and one entry pointing at it. A new file is fine
 test refuses one that nothing points at, which is what stops a trap being written where
 nobody reads it.
 
-The index line's bold sentence is **lifted verbatim** from the trap's own opening sentence.
-Not paraphrased and not tightened: over sixty comments in `server/`, `web/` and `test/`
-cite traps by name, and retitling one while moving it breaks all of them at once and
+The index line's bold sentence is **lifted verbatim** from the trap's own opening sentence —
+the whole sentence, or where that is long its leading clause, ending in `…`, so the line stays
+one line. Cut, never paraphrased and never tightened: over sixty comments in `server/`,
+`web/` and `test/` cite traps by name, and retitling one while moving it breaks all of them at once and
 silently.
 
 **`@path` imports are forbidden in `CLAUDE.md`.** They are inlined into the system prompt

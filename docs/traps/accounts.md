@@ -61,6 +61,8 @@ fed that string gets a literal `~` inside a quoted shell argument or a `path.joi
 absolute `account.dir` beside it is the one to use, and `rowConfigDir` is the way back from a
 row.
 
+*Guards:* `server/account.js` (`projectsDirOf`, `configDirOfTranscript`, `peersDirOf`, `plansDirOf`, `KnownConfigDirs`) · `server/peers.js` · `server/commands.js` · `server/index.js` (plan-file).
+
 ## The account is a prefix on the launch string, and it survives the `claude` function
 
 **`CLAUDE_CONFIG_DIR='<dir>' claude …` inside `zsh -ilc` reaches the real binary through the
@@ -74,6 +76,8 @@ default launch carries no prefix and is byte-identical to before, pinned by
 `test/account-launch.test.js`. The same variable is how the panel reads an account back: `ps -E` on
 the pane's `claude` pid, absent meaning `~/.claude`.
 
+*Guards:* `server/launch.js` (`claudeCommand`) · `server/account.js` (`AccountReader`). The account prefix is never passed as `tmux -e`.
+
 ## A payload names its account only by its transcript path
 
 **Hook and status-line payloads carry no account field; `transcript_path` is the only witness
@@ -84,6 +88,8 @@ the hook's binding. A payload without one is **ignored**, never folded into the 
 `test/account-gauges.test.js` pins the field in a fixture, because a future Claude Code that
 dropped it would make every gauge go blank — the safe direction, and the one a reader would
 notice.
+
+*Guards:* `server/rate-limits.js` (`ingest`) · `server/status.js` (`ingest`) · `server/account.js` (`accountOfPayload`).
 
 ## An Install reaches the account's running sessions within seconds
 
@@ -100,6 +106,8 @@ button writes and how it is kept from wrapping a wrapper is in
 [rate-limits#a-second-config-dirs-wrapper-must-read-as-a-wrapper](rate-limits.md#a-second-config-dirs-wrapper-must-read-as-a-wrapper)
 and [binding#install-hookjs-installed-at-import](binding.md#install-hookjs-installed-at-import).
 
+*Guards:* `server/account-install.js` · `POST /api/accounts/:key/install` · `web/app.js` (Account tags).
+
 ## A resume on the wrong account fails after the exit
 
 **`claude --resume <id>` on an account whose `projects/` does not hold that conversation
@@ -109,6 +117,8 @@ the transcript's root against the account it would start on *before* anything en
 (`resumeRootProblem`, `server/account.js`): refused by restart-one, skipped by relaunch-all,
 refused as a sleep (it could never wake), and refused once more by `restoreSessions` as the
 backstop.
+
+*Guards:* `server/account.js` (`resumeRootProblem`) · `server/snapshot.js` · `server/hibernate.js`.
 
 ## A held sleep on a second account was the `unread` rule, by design
 
@@ -129,6 +139,8 @@ the panel already reads. The gate's last-writer race now has a second file to lo
 in. The evidence is
 [launch#a-relaunch-into-a-folder-whose-trust-was-never-recorded](launch.md#a-relaunch-into-a-folder-whose-trust-was-never-recorded)
 (the race and the measurement both live there).
+
+*Guards:* `server/launch.js` (`createSession`) · `server/snapshot.js` (`restoreSessions`) · `server/dispatch.js`.
 
 ## Not demonstrated live
 
