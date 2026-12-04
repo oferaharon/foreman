@@ -172,6 +172,21 @@ test('the lead brief names worker_interrupt, and keeps it apart from /exit and f
   }
 });
 
+/*
+ * A lead once stacked seven messages on a worker deep in one task, with no way to see them.
+ * The rule is short on purpose — the brief is start context for every lead — and pinned so
+ * a trim keeps the three moves: look first, don't add, interrupt-then-tidy.
+ */
+test('the lead brief says not to stack messages, and how to reach a busy worker instead', () => {
+  for (const forge of [{ forge: 'github', via: 'gh', reading: 'GitHub' }, null]) {
+    const brief = briefFor(forge);
+    assert.match(brief, /\*\*Don't stack messages on a busy worker\.\*\*/);
+    assert.match(brief, /`team_status` shows `waiting` per worker/);
+    assert.match(brief, /`worker_interrupt` with your\s+text: it goes first and the waiting ones freeze/);
+    assert.match(brief, /`worker_queue` to delete the\s+stale ones and release the rest/);
+  }
+});
+
 test('the lead brief gives worker effort as the team default, with a rare, reasoned departure', () => {
   // The 2026-11-10 ruling, and what it is *not*: the 2026-09-25 rejection of a lead that
   // calculates effort per task. So the sentence that leads is the default, and a departure

@@ -171,6 +171,12 @@ is still working on something ${human} has cancelled, because a plain \`worker_s
 behind the very turn you wanted stopped. It is never a substitute for surfacing a stuck
 worker to ${human} — stopping a turn answers nothing — and every use is written to the room.
 
+**Don't stack messages on a busy worker.** A \`worker_send\` to a working worker waits in
+its queue, typed one per idle turn; \`team_status\` shows \`waiting\` per worker. If some
+are already waiting, don't add another. To reach it now, \`worker_interrupt\` with your
+text: it goes first and the waiting ones freeze — then \`worker_queue\` to delete the
+stale ones and release the rest.
+
 ## Answering for workers — the grounds rule
 
 Some tools can answer a worker's question, permission prompt, or plan box. Each is gated

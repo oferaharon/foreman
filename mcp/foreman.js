@@ -59,17 +59,6 @@ const BASE = `http://127.0.0.1:${PORT}`;
 // panel, where briefs are generated for many.
 const HUMAN = humanName(REPO);
 
-/**
- * How long `worker_interrupt` waits between Escape and its follow-up message.
- *
- * Measured, not chosen: after `POST /key` answers, the pane goes on parsing as `working`
- * for 57–76ms while the TUI redraws its composer (9 runs on a scratch panel against a
- * working session in the sandbox's `alpha`, at 220 columns and at 70 — width made no
- * difference). This is that window with room over it, and nothing depends on it being
- * enough: `PaneLock` re-reads the pane anyway and a slower redraw simply queues.
- */
-const SETTLE_MS = 250;
-
 // Fail closed, not open. An absent FOREMAN_ROLE used to default to 'lead' — the more
 // powerful of the two surfaces — which meant a misconfigured launch silently became a
 // lead instead of refusing. Every launch path must name its role explicitly now.
@@ -147,6 +136,21 @@ async function api(method, url, body = null) {
 }
 
 const repoQ = () => `folder=${encodeURIComponent(REPO || '')}`;
+
+/** A message's first `n` characters on one line — enough to recognise it, never the whole. */
+const preview = (text, n) => {
+  const flat = String(text || '').replace(/\s+/g, ' ').trim();
+  return flat.length > n ? `${flat.slice(0, n - 1)}…` : flat;
+};
+
+const countOf = (x) => {
+  const n = Array.isArray(x) ? x.length : Number(x) || 0;
+  return `${n} message${n === 1 ? '' : 's'}`;
+};
+
+/** The room's half-sentence for a pile an interrupt froze. */
+const frozenNote = (waiting) =>
+  `${countOf(waiting)} waiting, frozen until released.`;
 
 /** Task id → the full task row (repo-scoped), or throw naming what's missing. */
 async function taskRow(taskId) {
@@ -592,7 +596,7 @@ const LEAD_TOOLS = [
   {
     name: 'team_status',
     description:
-      `The team at a glance: \`tasks\` is every OPEN task on this repo (queued, dispatched, working, review) plus every PENDING one — ones recorded with task_add that have no worker, no branch and no session — each with its stored state and, when the worker is alive, its live status, model, and whether it is waiting on a human. Each carries \`brief\`, a short preview of its recorded body, not the whole thing, and \`tags\`, the one word saying what the task is (\`[]\` on a task recorded before tags). PENDING tasks are why this, not your own memory, is where the backlog lives; it survives your /clear and your memory does not. Closed tasks (done, failed, abandoned) are NOT listed here in full — \`closed\` gives you \`{total, done, failed, abandoned, recent}\`, \`recent\` being the last 10 by update time as \`{id, tags, state, pr, updatedAt}\` and nothing more. A closed task's full record — brief, selfMerge, changed paths — lives in the panel's own \`tasks.json\` (or \`GET /api/team/tasks\`), not here: a team with years of merged history would otherwise hand you its whole shut record on every call. Call this before reporting status or deciding anything. Read live on every call: \`${LEAD_DISPATCHES}\`, whether this team lets you start workers without asking ${HUMAN} first (true is on; anything else, null included, is off), and \`maxWorkers\` and \`activeWorkers\` — the difference is how many you can start now.`,
+      `The team at a glance: \`tasks\` is every OPEN task on this repo (queued, dispatched, working, review) plus every PENDING one — ones recorded with task_add that have no worker, no branch and no session — each with its stored state and, when the worker is alive, its live status, model, whether it is waiting on a human, and \`waiting\`/\`queueFrozen\` — how many of your messages are queued for it, and whether an interrupt froze them. Each carries \`brief\`, a short preview of its recorded body, not the whole thing, and \`tags\`, the one word saying what the task is (\`[]\` on a task recorded before tags). PENDING tasks are why this, not your own memory, is where the backlog lives; it survives your /clear and your memory does not. Closed tasks (done, failed, abandoned) are NOT listed here in full — \`closed\` gives you \`{total, done, failed, abandoned, recent}\`, \`recent\` being the last 10 by update time as \`{id, tags, state, pr, updatedAt}\` and nothing more. A closed task's full record — brief, selfMerge, changed paths — lives in the panel's own \`tasks.json\` (or \`GET /api/team/tasks\`), not here: a team with years of merged history would otherwise hand you its whole shut record on every call. Call this before reporting status or deciding anything. Read live on every call: \`${LEAD_DISPATCHES}\`, whether this team lets you start workers without asking ${HUMAN} first (true is on; anything else, null included, is off), and \`maxWorkers\` and \`activeWorkers\` — the difference is how many you can start now.`,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     handler: async () => {
       // The switch and the cap come from their own route, read off `team.json` at the call.
@@ -910,7 +914,7 @@ const LEAD_TOOLS = [
   {
     name: 'worker_send',
     description:
-      `Send a message into a worker's composer. Delivered when the worker is free to read it — queued behind whatever it is doing, never typed over a prompt. Mirrored into the room so ${HUMAN} can see what you directed.`,
+      `Send a message into a worker's composer. Delivered when the worker is free to read it — queued behind whatever it is doing, never typed over a prompt. The answer says \`queued\` (false: typed now), \`waiting\` (how many messages now wait for this worker, this one included when queued) and \`frozen\` (an interrupt froze that pile: nothing in it is delivered until you release it with worker_queue). Check team_status's \`waiting\` first: a busy worker with messages already waiting does not need another one — to reach it now, use worker_interrupt. Mirrored into the room so ${HUMAN} can see what you directed.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -935,30 +939,20 @@ const LEAD_TOOLS = [
      *
      * A "stop" typed through `worker_send` goes to `sendOrQueue`, which refuses a pane
      * that is working and **queues** the message behind exactly the turn it was meant to
-     * stop. The worker finishes, burns the tokens, and only then reads it. This presses
-     * the key instead, through the panel's own `/key` endpoint, which also drops the
-     * session's status receipt — an interrupt fires no `Stop` hook, so nothing else would
-     * ever correct `working`.
+     * stop. This presses the key instead, through the panel's own `/key` endpoint, and
+     * hands the follow-up `text` to that same call — because the ordering is the panel's to
+     * keep, not this process's. The endpoint freezes the worker's queue *before* the key,
+     * so the flusher cannot type the oldest waiting message into the composer the Escape
+     * leaves, and then types `text` straight away or puts it at the front of the queue,
+     * ahead of everything frozen (`interruptPane`, `server/queue-flush.js`). Sent as a
+     * separate `/send` it used to land behind the very pile the lead was trying to jump.
      *
-     * The follow-up `text` goes down the ordinary `/send` path on purpose: `PaneLock`
-     * re-reads the pane and will queue rather than type over whatever is there, so the
-     * message can never land on a box the Escape left up. `queued` says which happened, so
-     * the lead is never left guessing.
-     *
-     * **The beat between the two is measured, not guessed.** Escape is delivered before
-     * `/key` answers, but the TUI has not redrawn yet — benched on a scratch panel against
-     * a working session in the sandbox's `alpha`, the pane went on parsing as `working` for
-     * **57–76ms** after `/key` returned (9 runs, at 220 columns and again at 70; width made
-     * no difference). Sent with no beat at all it queued every time, which is safe and
-     * honest but makes `queued` say "waiting" in the ordinary case and delays the worker
-     * reading you by a roster tick. `SETTLE_MS` is that window with room over it. Nothing
-     * depends on it being enough: a redraw slower than this queues, the flusher delivers it
-     * at the next tick — measured end to end, the worker read it and answered — and the
-     * lead is told `queued: true`.
+     * A panel too old to know `text` on `/key` answers without `delivered`; then the text
+     * goes down `/send` as before, rather than being dropped.
      */
     name: 'worker_interrupt',
     description:
-      `Press Escape in a worker's terminal. It stops the turn the worker is running right now and leaves the session alive, at its composer — this is NOT \`/exit\`, nothing is killed and no worktree is swept. Use it when a worker is looping, or is still working on something ${HUMAN} has cancelled: \`worker_send\` on its own queues behind the very turn you want stopped, so the worker burns the whole turn before it reads you. Pass \`text\` to deliver a message immediately after the stop — same guarded path as \`worker_send\`, and \`queued\` in the answer says whether it was typed or is waiting. Every use is written to the room, where ${HUMAN} can see each time you pulled the cord. Stopping a turn is not a substitute for surfacing a stuck worker to ${HUMAN}.`,
+      `Press Escape in a worker's terminal. It stops the turn the worker is running right now and leaves the session alive, at its composer — this is NOT \`/exit\`, nothing is killed and no worktree is swept. Use it when a worker is looping, or is still working on something ${HUMAN} has cancelled: \`worker_send\` on its own queues behind the very turn you want stopped, so the worker burns the whole turn before it reads you. It also FREEZES the messages already waiting for that worker, so none of them is typed into the composer the stop leaves; \`waiting\` and \`frozen\` in the answer say what is held, and worker_queue lists, releases or deletes it. Pass \`text\` to deliver a message immediately after the stop, ahead of everything waiting — \`queued\` in the answer says whether it was typed or is first in line. Every use is written to the room, where ${HUMAN} can see each time you pulled the cord. Stopping a turn is not a substitute for surfacing a stuck worker to ${HUMAN}.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -970,13 +964,16 @@ const LEAD_TOOLS = [
     },
     handler: async (args) => {
       const sid = await sessionFor(args.id);
-      await api('POST', `/api/sessions/${encodeURIComponent(sid)}/key`, { action: 'interrupt' });
-
       const text = String(args.text || '').trim();
-      if (text) await new Promise((r) => setTimeout(r, SETTLE_MS));
-      const sent = text
-        ? await api('POST', `/api/sessions/${encodeURIComponent(sid)}/send`, { text })
-        : null;
+      const key = await api('POST', `/api/sessions/${encodeURIComponent(sid)}/key`, {
+        action: 'interrupt',
+        ...(text ? { text } : {}),
+      });
+      let sent = text ? { queued: key.queued } : null;
+      if (text && key.delivered === undefined) {
+        await new Promise((r) => setTimeout(r, 250));
+        sent = await api('POST', `/api/sessions/${encodeURIComponent(sid)}/send`, { text });
+      }
 
       // `event` names the machinery, so the room can say what this line *is* without
       // reading the sentence — the same additive stamp `dispatch` and `pending` ride, on
@@ -990,12 +987,88 @@ const LEAD_TOOLS = [
         kind: 'system',
         about: args.id,
         event: 'interrupt',
-        text: text
-          ? `Interrupted ${args.id}${sent?.queued ? ' (message queued)' : ''}: ${text}`
-          : `Interrupted ${args.id} — turn stopped, session left running.`,
+        text: `${text
+          ? `Interrupted ${args.id}${sent?.queued ? ' (message first in line)' : ''}: ${text}`
+          : `Interrupted ${args.id} — turn stopped, session left running.`}${key.frozen ? ` ${frozenNote(key.waiting)}` : ''}`,
       }).catch(() => {});
 
-      return { ok: true, interrupted: true, delivered: Boolean(text), queued: sent ? Boolean(sent.queued) : null };
+      return {
+        ok: true,
+        interrupted: true,
+        delivered: Boolean(text),
+        queued: sent ? Boolean(sent.queued) : null,
+        waiting: key.waiting ?? null,
+        frozen: key.frozen ?? null,
+      };
+    },
+  },
+  {
+    /**
+     * What is waiting for a worker, and the hands to change it. A lead used to have no way
+     * to see this at all, and was seen stacking seven messages on a worker deep in one long
+     * task. Repo-scoped through `sessionFor`, like every worker tool; every change is a
+     * room line, like `worker_interrupt`, because it is the lead deciding what a worker
+     * hears. Listing changes nothing and writes nothing.
+     */
+    name: 'worker_queue',
+    description:
+      `The messages waiting to be typed into a worker — sent while it was busy, delivered one per idle turn, oldest first. \`action\`: "list" (default) gives \`frozen\`, \`waiting\` and each message's \`item\` id, age and first 120 characters; "release" unfreezes a queue worker_interrupt froze, so delivery resumes; "delete" drops one message by \`item\`; "clear" drops them all. After an interrupt, delete what is stale and release the rest. Every change is written to the room.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The task id.' },
+        action: { type: 'string', enum: ['list', 'release', 'delete', 'clear'] },
+        item: { type: 'string', description: 'For "delete": the item id from "list".' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+    handler: async (args) => {
+      const sid = await sessionFor(args.id);
+      const base = `/api/sessions/${encodeURIComponent(sid)}/queue`;
+      const action = args.action || 'list';
+      let out;
+      let line = null;
+      if (action === 'list') {
+        out = await api('GET', base);
+      } else if (action === 'release') {
+        out = await api('POST', `${base}/release`);
+        line = out.released
+          ? `Released ${args.id}'s queue — ${countOf(out.queued)} now delivered one per idle turn.`
+          : null;
+      } else if (action === 'delete') {
+        if (!args.item) throw new Error('"delete" needs `item` — the id "list" gives.');
+        const before = await api('GET', base).catch(() => null);
+        const gone = before?.queued?.find((i) => i.id === args.item);
+        out = await api('DELETE', `${base}/${encodeURIComponent(args.item)}`);
+        line = `Deleted a waiting message for ${args.id}${gone ? `: ${preview(gone.text, 80)}` : ''}`;
+      } else if (action === 'clear') {
+        out = await api('DELETE', base);
+        line = out.dropped ? `Cleared ${args.id}'s queue — ${countOf(out.dropped)} dropped.` : null;
+      } else {
+        throw new Error(`Unknown action: ${action}`);
+      }
+      if (line) {
+        await api('POST', '/api/team/room', {
+          folder: REPO, from: 'lead', to: args.id, kind: 'system', about: args.id, event: 'queue', text: line,
+        }).catch(() => {});
+      }
+      const items = out.queued || [];
+      const now = Date.now();
+      return {
+        ok: true,
+        frozen: Boolean(out.frozen),
+        waiting: items.length,
+        ...(action === 'clear' ? { dropped: out.dropped ?? 0 } : {}),
+        ...(action === 'release' ? { released: Boolean(out.released) } : {}),
+        items: items.map((i) => ({
+          item: i.id,
+          ageSec: Math.max(0, Math.round((now - (i.at || now)) / 1000)),
+          text: preview(i.text, 120),
+          ...(i.urgent ? { urgent: true } : {}),
+          ...(i.error ? { retrying: i.error } : {}),
+        })),
+      };
     },
   },
   {

@@ -651,6 +651,7 @@ export class SessionRegistry extends EventEmitter {
         unread,
         lastReply,
         queued: this.#queued(bind.pane.paneId),
+        queueFrozen: Boolean(this.queue?.frozen?.(bind.pane.paneId)),
         pinned: Boolean(this.pins?.has(bind.pane.paneId)),
         pinOrder: this.pins?.rank(bind.pane.paneId) ?? null,
         // One answer, three fields: `isLead` and `workerOf` are what the rail already
@@ -728,6 +729,7 @@ export class SessionRegistry extends EventEmitter {
         unread: 0,
         lastReply: null,
         queued: this.#queued(pane.paneId),
+        queueFrozen: Boolean(this.queue?.frozen?.(pane.paneId)),
         pinned: Boolean(this.pins?.has(pane.paneId)),
         pinOrder: this.pins?.rank(pane.paneId) ?? null,
         isLead: team?.role === 'lead',
@@ -781,6 +783,9 @@ export class SessionRegistry extends EventEmitter {
         prev.dialog !== s.dialog ||
         JSON.stringify(prev.question) !== JSON.stringify(s.question) ||
         queueSig(prev.queued) !== queueSig(s.queued) ||
+        // An interrupt freezes the queue without changing a single item in it, and a release
+        // thaws it the same way — so the flag has to be in the diff on its own.
+        prev.queueFrozen !== s.queueFrozen ||
         JSON.stringify(prev.prompt) !== JSON.stringify(s.prompt) ||
         // Without this a model that changed and nothing else never reaches a browser: the
         // roster goes on saying what the session used to be running until some unrelated

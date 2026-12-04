@@ -46,6 +46,7 @@ import {
 } from './model.js';
 import { parseEffortDialog, nudgeToward, commitKey } from './effort.js';
 import { MessageQueue } from './queue.js';
+import { flushQueues as flushQueuesWith, interruptPane } from './queue-flush.js';
 import { PaneLock } from './claim.js';
 import { PinStore, carryPinOrder, splitPinOrder } from './pins.js';
 import { RateLimitStore } from './rate-limits.js';
@@ -763,17 +764,44 @@ app.post('/api/sessions/:id/send', async (req, res) => {
 
   try {
     const result = await sendOrQueue(session, text);
-    res.json({ ok: true, ...result });
+    // What is waiting *after* this one, so a sender — a lead above all — knows whether it
+    // has just added to a pile, and whether that pile is going anywhere.
+    res.json({ ok: true, ...result, ...queueFacts(session.paneId) });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }
 });
 
-/** Everything waiting for this session, oldest first. */
+/** How many messages wait for a pane, and whether an interrupt froze them. */
+const queueFacts = (paneId) => ({
+  waiting: paneId ? queue.size(paneId) : 0,
+  frozen: Boolean(paneId && queue.frozen(paneId)),
+});
+
+/** Everything waiting for this session, in delivery order, and whether it is frozen. */
 app.get('/api/sessions/:id/queue', (req, res) => {
   const session = registry.get(req.params.id);
   if (!session) return res.status(404).json({ error: 'Unknown session.' });
-  res.json({ queued: session.paneId ? queue.list(session.paneId) : [] });
+  const frozen = session.paneId ? queue.frozen(session.paneId) : null;
+  res.json({ queued: session.paneId ? queue.list(session.paneId) : [], frozen });
+});
+
+/** Thaw a queue an interrupt froze: one-per-idle delivery resumes on the next tick. */
+app.post('/api/sessions/:id/queue/release', (req, res) => {
+  const session = registry.get(req.params.id);
+  if (!session?.paneId) return res.status(404).json({ error: 'Unknown or read-only session.' });
+  const released = queue.release(session.paneId);
+  registry.refresh().catch(() => {});
+  res.json({ ok: true, released, queued: queue.list(session.paneId), frozen: null });
+});
+
+/** Drop everything waiting for this session. */
+app.delete('/api/sessions/:id/queue', (req, res) => {
+  const session = registry.get(req.params.id);
+  if (!session?.paneId) return res.status(404).json({ error: 'Unknown or read-only session.' });
+  const dropped = queue.clear(session.paneId);
+  registry.refresh().catch(() => {});
+  res.json({ ok: true, dropped, queued: [], frozen: null });
 });
 
 /** Change your mind about something you typed ahead. */
@@ -784,7 +812,7 @@ app.delete('/api/sessions/:id/queue/:itemId', (req, res) => {
     return res.status(404).json({ error: 'That message is no longer queued — it may have just gone.' });
   }
   registry.refresh().catch(() => {});
-  res.json({ ok: true, queued: queue.list(session.paneId) });
+  res.json({ ok: true, queued: queue.list(session.paneId), frozen: queue.frozen(session.paneId) });
 });
 
 /**
@@ -877,28 +905,45 @@ function reanchorSleepers(names) {
   }
 }
 
+/**
+ * A key that means the same thing whatever is on screen. Today that is only `interrupt`.
+ *
+ * An interrupt **freezes** this pane's queue and puts its own optional `text` ahead of
+ * everything waiting — `interruptPane` in `queue-flush.js` has the ordering and why the
+ * freeze is taken before the key. Without it the Escape left a free composer, the flusher
+ * typed the oldest waiting message into it, and the interrupt's text went last. Both the
+ * human's interrupt button and `worker_interrupt` come through here.
+ */
 app.post('/api/sessions/:id/key', async (req, res) => {
   const session = registry.get(req.params.id);
   if (!session?.paneId) return res.status(404).json({ error: 'Unknown or read-only session.' });
 
-  // Only keys that mean the same thing regardless of what is on screen.
   const ACTIONS = { interrupt: ['Escape'] };
   const action = req.body?.action;
   const keys = ACTIONS[action];
   if (!keys) return res.status(400).json({ error: `Unknown action: ${action}` });
+  const text = action === 'interrupt' ? String(req.body?.text ?? '') : '';
 
   try {
-    await sendKeys(session.paneId, ...keys);
-
     // An interrupt fires no hook, so nothing else is ever going to correct the record.
     // `Stop` runs on a natural stop; Escape is not one, so the last receipt — `working` —
     // stands for the full `STATUS_STALE_MS` while the pane sits at a composer. This is
     // the one place that knows the session was just stopped, so it is the one place that
     // can say so. See `StatusEngine#interrupted` for why the receipt is dropped rather
-    // than rewritten to `idle`.
-    if (action === 'interrupt') status.interrupted(session.paneId, session.id);
-
-    res.json({ ok: true });
+    // than rewritten to `idle`. Dropped before the text is tried, which is what lets the
+    // claim read the pane rather than a stale `working`.
+    const result = await interruptPane(session, text, {
+      queue,
+      claim,
+      deliver,
+      sendKeys: async (pane, ...k) => {
+        await sendKeys(pane, ...k);
+        status.interrupted(session.paneId, session.id);
+      },
+      paneCreatedMs: paneBirthday,
+    });
+    registry.refresh().catch(() => {});
+    res.json({ ok: true, ...result });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2548,7 +2593,11 @@ app.get('/api/team/tasks', async (req, res) => {
         // `status` is the roster's word for it, not `state` — verified against
         // /api/sessions, where a first draft of this join returned undefined.
         live: live
-          ? { sessionId: live.id, status: live.status, model: live.model, needsYou: live.needsYou, stuck: watch.flags(t.id).stuck }
+          ? {
+              sessionId: live.id, status: live.status, model: live.model, needsYou: live.needsYou, stuck: watch.flags(t.id).stuck,
+              // What a lead has already stacked on this worker, and whether an interrupt froze it.
+              waiting: live.queued?.length || 0, queueFrozen: Boolean(live.queueFrozen),
+            }
           : null,
         // Merged is not live: `done` says the PR landed on the Gitea box, this says
         // whether the code reached the checkout — and the process — in front of you.
@@ -6724,28 +6773,9 @@ async function deliver(paneId, text) {
   }
 }
 
-/**
- * Release queued messages as sessions become ready to hear them.
- *
- * One per pass, deliberately: the moment a message lands the session starts working
- * again, so the next one has to wait anyway. Sending the whole queue at once would just
- * paste them all into the same prompt.
- */
-async function flushQueues(sessions) {
-  for (const session of sessions) {
-    const pane = session.paneId;
-    if (!pane || !session.interactive) continue;
-
-    const item = queue.due(pane);
-    if (!item) continue;
-    if (!(await claim(session))) continue;
-
-    deliver(pane, item.text)
-      .then(() => queue.settle(pane, item.id))
-      .catch((err) => queue.fail(pane, item.id, err.message))
-      .finally(() => registry.refresh().catch(() => {}));
-  }
-}
+/** Release queued messages as sessions become ready to hear them — `queue-flush.js`. */
+const flushQueues = (sessions) =>
+  flushQueuesWith(sessions, { queue, claim, deliver, onSettled: () => registry.refresh().catch(() => {}) });
 
 /* Every poll, not just the ones where something changed — a message in backoff has to be
    retried while the rest of the roster sits still. */

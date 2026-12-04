@@ -74,7 +74,7 @@ Moved here from `CLAUDE.md`'s *The substrate* on 2026-12-03, unchanged.
 
 `server/` is one module per concern. The ones with real subtlety all have tests: on the
 panel side `binding.js`, `permission.js`, `question.js`, `plan.js`, `model.js`,
-`effort.js`, `ghost.js`, `agents.js`, `exit-box.js`, `exit-session.js`, `queue.js`, `claim.js`, `status.js`, `settings-file.js`, `rooms.js`,
+`effort.js`, `ghost.js`, `agents.js`, `exit-box.js`, `exit-session.js`, `queue.js`, `queue-flush.js`, `claim.js`, `status.js`, `settings-file.js`, `rooms.js`,
 `rooms-line.js`, `session-launch.js`, `briefs.js`, `bots.js`, `bot-subs.js`, `context-window.js`,
 `hibernate.js`, `hibernate-loop.js` and
 `parsePane` in `tmux.js`; on the team side `tasks.js`,

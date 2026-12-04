@@ -1032,6 +1032,30 @@
 
 .m-queue-item.is-next { border-left-color: var(--working); }
 
+/* Frozen by an interrupt: the head turns into a row with its Release button, a real touch
+   target like the drop buttons beside each message. */
+.m-queue-head.is-frozen {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--working);
+}
+
+.m-queue-release {
+  flex: none;
+  min-height: 34px;
+  padding: 0 0.7rem;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+}
+
+.m-queue-release:disabled { opacity: 0.4; }
+
 .m-queue-text {
   flex: 1;
   min-width: 0;

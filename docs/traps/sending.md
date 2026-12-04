@@ -53,8 +53,10 @@ does. So a follow-up message fired the instant the interrupt returns is read by
 queue flusher then delivering it at the next roster tick and the worker answering it
 normally. Safe, and still wrong to ship: `queued` is the lead's only signal for "typed or
 waiting", and a flag that says *waiting* in the ordinary case has stopped saying anything.
-`SETTLE_MS` in `mcp/foreman.js` is that window with room over it, and it is a best effort
-rather than a guarantee — a slower redraw queues, which is the same safe path. Note it is
+`INTERRUPT_SETTLE_MS` in `server/queue-flush.js` (it was `SETTLE_MS` in `mcp/foreman.js`
+until the interrupt's text moved into the `/key` call itself) is that window with room over
+it, and it is a best effort rather than a guarantee — a slower redraw puts the text at the
+**front** of the queue, which is the safe path ([next section](#an-interrupt-freezes-the-queue)). Note it is
 **not** the ~1.8s spinner window one paragraph down: that one is `idle` read while working,
 this one is `working` read while idle, and they are opposite errors on the same scrape.
 Roster-side, the same runs put the flip off `working` at **482ms–1.6s** — the receipt drop
@@ -77,4 +79,36 @@ covered when a human typed in the terminal. Widening `WORKING_RE` is the real fi
 left alone deliberately — it changes the roster status of every session in the panel and
 wants its own fixture. Weigh that 1.8s against the ten minutes it bought.
 
-*Guards:* `server/status.js` (`StatusEngine#interrupted`) · `server/claim.js` (`PaneLock#claim`) · `server/tmux.js` (`WORKING_RE`) · `mcp/foreman.js` (`SETTLE_MS`).
+*Guards:* `server/status.js` (`StatusEngine#interrupted`) · `server/claim.js` (`PaneLock#claim`) · `server/tmux.js` (`WORKING_RE`) · `server/queue-flush.js` (`INTERRUPT_SETTLE_MS`).
+
+## An interrupt freezes the queue
+
+**An interrupt with messages waiting used to deliver the oldest of them, not its own.** The
+Escape leaves a free composer; the flusher runs on every roster tick, reads that composer as
+idle, and types the head of the queue — a message that may have waited forty minutes behind
+a long task. The worker starts again on it, and the interrupt's own text, sent afterwards
+down `/send`, joins the back of the line. Net effect: the interrupt neither stopped the
+worker nor reached it. Leads were seen stacking seven messages on one busy worker with no
+way to see them.
+
+So `POST /key` with `action: 'interrupt'` (the human's button and `worker_interrupt` both)
+goes through `interruptPane`, and three things about it are load-bearing:
+
+- **The freeze is taken before the key, synchronously.** Frozen, `MessageQueue#due` hands
+  out nothing ordinary. Taken after any `await`, the flusher can win the gap — the test
+  `test/queue-flush.test.js` runs the flusher *inside* the Escape to make that gap certain,
+  and with the freeze disabled four of its six cases fail.
+- **The interrupt's text travels in the same call**, never a later `/send`. Typed when the
+  pane can be claimed (it is then not in the queue at all); otherwise added **urgent**, which
+  puts it ahead of every ordinary item and exempts it from the freeze. Two interrupts keep
+  their own order between them.
+- **Frozen is about these messages, not the pane.** A freeze on an empty queue is a no-op;
+  a frozen queue that empties (delivered or deleted) or whose pane dies is unfrozen; the
+  flag is persisted in `queue.json` under `$frozen` — a non-pane key an older loader skips,
+  so the file reads in both directions — and survives a restart.
+
+A direct `/send` to an idle pane still types straight past a frozen pile: that is someone
+deciding after the interrupt, which is what the freeze waits for. Hibernation's *held*
+messages are a different store (`takeHeld`) and are not frozen by anything here.
+
+*Guards:* `server/queue.js` (`freeze`, `due`, `urgent`) · `server/queue-flush.js` (`interruptPane`) · `POST /api/sessions/:id/key` · `mcp/foreman.js` (`worker_interrupt`, `worker_queue`).
