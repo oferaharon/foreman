@@ -100,6 +100,8 @@ third would bring it back silently. Running sessions are unaffected by the fix e
 their `foreman` child was spawned before the upgrade — and a session launched while a config
 still named a dead keg needs a relaunch, not `/mcp`.
 
+*Guards:* `server/node-binary.js` (`NODE_BINARY`, `stableNodePath`) · `server/briefs.js` (`foremanEntry`) · `server/session-launch.js` (`sessionMcpConfig`).
+
 ## Stopping the job does not kill the tmux server
 
 **Stopping the job does not kill the tmux server — VERIFIED, and worth it as a
@@ -199,6 +201,8 @@ import in a file that sets the variable, rather than a list of modules known to 
 Do not answer this by making `config.js` re-read the env lazily; the running panel resolves
 once at boot on purpose.
 
+*Guards:* `server/config.js` (`STATE_DIR`, `resolveStateDir`, `LEGACY_STATE_DIR_NAME`) · `scripts/backup-state.sh` · `test/state-dir.test.js`.
+
 ## Plist backups go to the state dir
 
 **Plist backups go to the state dir, not beside the original.** A second file in
@@ -238,6 +242,8 @@ the writer is this process and it has not written yet. And the paths come from `
 which owns the label too — `install-agent.js` imports them rather than the reverse,
 because that file runs `install()` at the bottom and importing it from the boot path would
 install the LaunchAgent on every start.
+
+*Guards:* **launchd** (`StandardOutPath`/`StandardErrorPath`, `rotateLogs` in `server/logs.js`, the boot block in `server/index.js`).
 
 ## A scratch `FOREMAN_AGENT_LABEL` has to reach the job
 

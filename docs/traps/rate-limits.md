@@ -34,6 +34,8 @@ payload simply doesn't mention is left alone — the only thing that ever remove
 its own `resetsAt` actually passing. Wholesale latest-wins is the trap; per-field,
 per-window is the only shape that survives an idle sender.
 
+*Guards:* `server/install-statusline.js` · `server/rate-limits.js`.
+
 ## A manual usage reset lowers a window without a new resetsAt
 
 **"Usage only climbs inside a window" is false: Anthropic's manual usage reset zeroes a
@@ -103,6 +105,8 @@ interleaved two-account case, the moved session, the pathless payload, and the f
 shapes: the default account's record stays top-level as `{windows, at}` so a rollback reads
 it, the others ride in `accounts`, and a rollback drops `accounts` on its next write.
 
+*Guards:* `server/rate-limits.js` (`witness`, `ingest`) · `server/account.js` (`accountOfPayload`, `accountForDir`) · `web/quota.js` (`accountRows`).
+
 ## Unix seconds, not milliseconds
 
 **`resets_at` is Unix seconds, not milliseconds, and `used_percentage` isn't the payload's
@@ -140,4 +144,6 @@ wrapper name is a substring of folder `x.sh`'s. And two folders whose names stil
 alike (`~/a/.cfg`, `~/b/cfg`) are refused rather than sharing a record: the sidecar names the
 dir it belongs to, and the other's original would be lost. A borrowed default command that is
 itself a wrapper is never borrowed, for the same double-post reason.
+
+*Guards:* `server/statusline.js` (`looksLikeAWrapper`, `wrapperNameIn`, `configDirSuffix`) · `server/account-install.js`.
 

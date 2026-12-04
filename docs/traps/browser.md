@@ -41,6 +41,8 @@ rectangles in `node:zlib` and about a hundred lines of arithmetic beat both the 
 route (whose output is a *thumbnail*, sized to its own taste) and the headless-Chrome route
 (which would make regenerating an icon depend on a browser).
 
+*Guards:* `scripts/make-icons.mjs` · `server/index.js` (`express.static`).
+
 ## A stored preference is not a granted permission
 
 **A stored preference is not a granted permission, and printing the first over the second
@@ -98,6 +100,8 @@ which is `.team-toggle-row`'s own precedent. **The same exposure is still live o
 rather than fixed because it was out of that task's scope, and it is the next person's to
 take.
 
+*Guards:* `web/styles.css` (`.field-check`, `.team-toggle-row`) · `web/rooms-create.js`.
+
 ## An assigned hash reloads the page on a real iPhone
 
 **On a real iPhone every `location.hash = …` in the phone view was a whole document load,
@@ -135,3 +139,5 @@ document and zero reloads, so any check of phone navigation is done on a real de
 **keep-alive timer** once made the reload stop on the phone (a 100 ms `setInterval` writing
 `sessionStorage`); why was never measured, and it is not the fix — the cause is the policy
 check, and a page that makes no navigation gives it nothing to answer.
+
+*Guards:* `web/m/history.js` (`pushRoute`) · `web/m/app.js` · `web/m/lead.js` · `web/m/rooms.js` · `test/m-history.test.js`.

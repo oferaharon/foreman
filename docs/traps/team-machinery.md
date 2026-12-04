@@ -83,6 +83,8 @@ argument away from a lead that means well, which is why the brief forbids it *by
 along with `--admin`, `--auto` and `force_merge`, and why `test/brief.test.js` pins each
 name rather than pinning "says something about flags".
 
+*Guards:* `server/merge-check.js` · `server/lead-brief.js` (`selfMergeSection`) · `test/brief.test.js`.
+
 ## `main` was hardcoded in four places
 
 **`main` was hardcoded in four places, and that made the team feature unusable on `master`.**
@@ -201,6 +203,8 @@ carried (an allow rule `mcp__github` would reach a forge merge tool that `leadMe
 deliberately leaves unallowed), and nor is a name containing `__`, which would turn the
 whole-server rule into a rule for one named tool on another server.
 
+*Guards:* `server/project-mcp.js` (`resolveProjectMcp`, `approval`, `nameProblem`) · `server/briefs.js` (`leadToolSurface`) · `server/index.js` (the dispatch).
+
 ## An unknown task state
 
 **A task state the store has never heard of is deleted, not rejected.** `TaskStore.#load`
@@ -245,6 +249,8 @@ which reads as "nothing to restart for"; the review-time file list wins when tha
 "No tip recorded" draws no pill at all — the rule about showing nothing over showing
 something wrong applies to a green badge more than to anything else here.
 
+*Guards:* `server/deployed.js` (`mergedInto`, `branchFacts`).
+
 ## `composerSig` does not know about tasks
 
 **`composerSig` does not know about tasks, and a merge block built inside `buildComposer`
@@ -276,6 +282,8 @@ and without a suggestion line, and with a Terminal attached and detached. Clear'
 held per pane in `clearRecs`, outside the rebuilt composer and outside `composerSig` —
 `composerSig`'s rule below, for the same reason.
 
+*Guards:* `web/app.js` (`renderMergeQueue`, `paintClearButton`) · `web/styles.css` (`.composer-above`, `.clear-btn`).
+
 ## Cache a three-dot diff on both shas
 
 **Cache a three-dot diff on both shas, not the branch tip alone.** `base...branch`
@@ -285,6 +293,8 @@ on the branch sha alone and is right to, for its own question ("what has this wo
 changed"); this file's question is "what would land next to what", which the same key
 would answer with a diff taken before the thing that mattered moved. The key here is
 `${repo}:${branchSha}:${baseSha}`, both resolved to shas via `shaOf`.
+
+*Guards:* `server/merge-queue.js` (`mergePaths`, `shaOf`).
 
 ## A signature joined with an invisible character
 

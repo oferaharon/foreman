@@ -56,6 +56,8 @@ row's content sideways as the selection moves; and `.is-open` deliberately beats
 (it is later in the file), since a selected row that changed under the cursor would flicker
 between two strong states every time the mouse crossed the rail.
 
+*Guards:* `web/app.js` (`renderRail`) · `web/styles.css` (`.shelf-label`, `.folder-label.in-group`, `.session-row.in-group`) · `web/tokens.css` (`--shelf`, `--row-open`).
+
 ## A team row is three lines tall
 
 **A team row is three lines tall, and every other row must stay two.** `worker · agent/<id>`
@@ -98,6 +100,8 @@ through `launchLead`. Three things about the fix that will matter again:
   and current `team.json`, which is right and not an accident of reuse — a restored lead
   should be *today's* lead, not a replay of the one that was running before the reboot.
 
+*Guards:* `server/snapshot.js` (`restoreSessions`) · `server/launch.js` (`isLeadName`, `launchLead`).
+
 ## A worker is not part of the bench
 
 **A worker is not part of the bench, and saving one tells the same lie twice.** A worker
@@ -126,6 +130,8 @@ exactly like the staleness bug it was found next to. Two spellings are now on di
 of a reader, which is why `retireWorktree` unfiles both — and why it only reaches for
 the basename when the path is genuinely under `worktrees/`: closing a task must never
 quietly unfile a real project that happens to share the name.
+
+*Guards:* `server/groups.js` (`retireWorktree`) · `server/index.js` (`task_dispatch`) · `web/app.js` (`renderRail`).
 
 ## An empty heading isn't drawn
 
@@ -188,6 +194,8 @@ timer; this change neither widens nor narrows it, because `wantsYou` is the same
 (`web/needs-you.js`, built on `quietWorker`, now exported from `web/notify.js` as the one
 spelling the notification already used).
 
+*Guards:* `web/group-summary.js` (`summaryParts`) · `web/needs-you.js` · `web/app.js` (`renderRail`).
+
 ## The collapsed group's dot
 
 **The dot used to cover only the ordinary-row half of that trade, and now covers both.**
@@ -225,6 +233,8 @@ trading one for the other. In dark theme the binding ground is `--shelf` (contra
 theme's binding ground is `--surface-sunk` (1.68 – 2.45) with a 1.65 – 2.98 marker step. The
 amended mockup's own drawing — spine and marker in one colour — was refused for exactly
 this reason once it was measured rather than eyeballed.
+
+*Guards:* `web/tokens.css` (`--row-open`, `--group-N`) · `web/styles.css` (`.session-row.in-group`).
 
 ## The needs-you stripe
 
@@ -279,6 +289,8 @@ folder, and its folder to the top of the rail, the moment it asked something. `b
 the phone and the task list read it. Do not drop the re-sort as redundant: it is the half of
 "rows never move" that the deleted code was doing silently.
 
+*Guards:* `web/needs-you.js` (`stripeKind`, `byRecency`) · `web/styles.css` (`.need-stripe`).
+
 ## The row is not a button
 
 **A `▾` on the row's own path can't be a `<button>`, because the row it sits inside already
@@ -305,6 +317,8 @@ And the funnel with nobody to narrow to is `aria-disabled`, never `disabled`: a 
 disabled button never reaches its own handler, so it could not stop the press, and whether
 the row behind it then opened the room would be the browser's call.
 
+*Guards:* `web/app.js` (`sessionRow`) · `web/styles.css` (`.session`) · `web/rooms-band.js` (`buildRow`).
+
 ## The fold's title split
 
 **The fold's title split is bound to the folder, never to the string's own last dash.** A
@@ -317,6 +331,8 @@ a repo name, not the folder the row is actually filed under. So the split only f
 title begins with `${s.project}-`, and a title that can't be split that way keeps its
 folder's heading rather than getting an invented path — honest rather than worked around,
 and it means a session started by another launcher never folds.
+
+*Guards:* `web/rail-fold.js` · `web/app.js` (`sessionRow`).
 
 ## The spine's ring of ten hues
 
@@ -385,6 +401,8 @@ is a pseudo-element on the row it lands against, for the flat-list reason: a nod
 between rows would be a sibling with height, moving every row below it under the pointer
 measuring them.
 
+*Guards:* `web/app.js` (`pinDrag`, `renderRail`, `endPinDrag`).
+
 ## A relaunch carries the pinned order by name
 
 **Every re-pin lands at the bottom of the group, and a lead pins itself from birth partway
@@ -404,6 +422,8 @@ bench from undoing the arrangement. Measured on the bench: relaunch-all with the
 tmux server going down, restart-one on the top row, and a restore after killing the server
 outright all came back in the saved order.
 
+*Guards:* `server/index.js` (`relaunchBench`, `/api/snapshot/restore`, `carryPins`) · `server/pins.js` (`carryPinOrder`).
+
 ## The menu item's display rule
 
 **`.menu-item`'s `display: flex` beat `[hidden]`, the same way `.files-grid`'s did.** The
@@ -412,6 +432,8 @@ carries an unconditional `display: flex` that outranks the `[hidden]` UA default
 filtered-out item stayed on screen, just no longer clickable in the way its position
 implied. `.menu-item[hidden] { display: none }`, scoped rather than a blanket `[hidden]`
 override, is the same fix in the same shape.
+
+*Guards:* `web/styles.css` (`.menu-item`).
 
 ## Turning flex-wrap on
 
@@ -429,6 +451,8 @@ became its fifth count and stopped fitting at the default rail width. The line w
 `0.8rem` gap became the row gap, and the second line sat a whole beat down; `row-gap: 0.2rem`
 beside it is the fix. A wrap that has never fired is still a wrap.
 
+*Guards:* `web/styles.css` (`.shelf-label.collapsed`, `.shelf-summary`, `.rail-stat`).
+
 ## An automated Chrome window
 
 **An automated Chrome window answers no keyboard input and no CSS transition, and both bit
@@ -443,6 +467,8 @@ force `transition: none` first or the numbers are simply wrong. The same suspens
 pulsing dot's presence has to be read off the DOM (is the node there, does it carry `.dot
 working`) rather than off whether it visibly pulses in a bench screenshot — the animation
 itself does not run in an automated window even when the element is drawn correctly.
+
+*Guards:* `web/app.js` (`sessionRow`) · `web/styles.css` (`.dot.working`).
 
 ## A static copy of web/
 
@@ -486,6 +512,8 @@ Which is why the needs-you **jump count** is not there. It sits on the brand lin
 right-aligned after the connection dot, where everything right of the wordmark was empty —
 measured on the bench at the default width with the filter toggle drawn as well: `.rail-actions`
 still one line.
+
+*Guards:* `web/styles.css` (`.rail-actions`, `--rail`, `.rail-filter`) · `web/index.html` (the rail head).
 
 ## The phone's five stylesheets
 

@@ -2176,3 +2176,360 @@ The preference is remembered in the browser that answered — it is not a panel 
 applies the moment you tick it, and `save` does not touch it. Every browser and every device
 answers for itself. There is a `test` button beside it, because "did I actually grant this?"
 deserves an answer that is not "wait for a session to block".
+
+## What exists, and what deliberately doesn't
+
+Moved here from `CLAUDE.md` on 2026-12-03 to keep that file small, unchanged apart from link paths. Where it says "the Traps above" or "the trap below", it means the Traps index in [`CLAUDE.md`](../CLAUDE.md).
+
+**The panel does not own the sessions it shows.** Most are started by something else — a
+terminal, a shell function, another launcher — and the panel finds them; it can also start
+one itself, from `+ new`, from a row's `⧉`, by restoring a snapshot, or when a team lead
+dispatches a worker (`server/launch.js`). It still starts nothing on its own: a dispatch
+happens because a lead called for one, and the lead asks you first unless you turned that
+team's `leadDispatches` switch on. It *ends* a session
+in exactly three places — the bin on a rail row, a task closed `done` once its PR is
+verified merged, and **automatic hibernation**, which is **off by default** and, once a
+human turns it on, `/exit`s an eligible idle session through the guarded path from one
+function (`Hibernator#hibernate`, `server/hibernate-loop.js`) and keeps its row to be woken.
+Everything else it does is observe and inject. The sections above say how each feature
+works and [`team.md`](team.md) covers the team.
+
+Present tense, not a changelog: what the panel has, and the rules that came with each piece.
+How those rules were learned is in the Traps above; what the team deliberately does *not* do
+is in `team.md`'s Non-goals.
+
+**A per-pane send queue** (`server/queue.js`, keyed by pane and persisted), the dialog
+detection beside it, and the card that answers Claude's own questions (`server/question.js`
+plus `web/app.js`) are all one thread: the panel should never put a keystroke somewhere you
+didn't mean, and never demand attention for something you can't act on.
+
+**Only sessions with a live pane make the roster.** There is no finished-session list and no
+toggle for one — a transcript whose terminal has closed used to arrive in the inbox with an
+unread badge nobody could clear. Reading one back is `claude --resume`'s job. A hibernated
+session is not an exception: it rides beside the roster, never in it (below).
+
+**Split view** puts two sessions side by side, which is why everything per-session lives
+inside the `createPane` factory rather than in module scope.
+
+**The Files view** (`server/outputs.js`, the `files/links` header button) widens the old image
+gallery into everything a session produced for a human to read — images, `Write`-created
+documents, `SendUserFile` attachments, and the links it fetched, cited or created — plus a
+path link in the conversation, bounded to that same set. this file's "Files a session
+produced" has the shape; the per-turn image strip and its byte route are untouched.
+
+**Nothing in the rail moves because it wants you** (the maintainer's ruling of 2026-11-09,
+`web/needs-you.js`). There is no `needs you` section: a row blocked on a box, or holding a
+reply you have not read, stays in its folder, group, pin or place in `recent` and wears a
+stripe down its own left edge — red when blocked, the accent when only unread — on the old
+inbox's own test (`needsYou` less a worker its lead is handling, until `stuck`), split by
+`needsKind`. A folded group leads its summary with `N need you`, and a count on the rail
+head's brand line (and `⇧⇥`) opens the next one in rail order, wrapping, without unfolding a
+group or writing anything. The rail re-sorts its copy of the roster by recency, because the
+roster's own blocked-first ranking would otherwise move rows within their folders. Desktop
+only; the phone never had a needs-you section.
+
+**Pinning** (`server/pins.js`, pane-keyed and persisted like the queue) adds a `pinned` group
+above everything else. A pinned row stays there whatever state it is in — it wears its
+stripe where the pin put it — because a pin is a promise about where a row will be, and one
+that relocated the moment it needed you would break that promise exactly when you were
+looking for it. **The group's order is the
+maintainer's**: a new pin goes to the bottom, a grip on each pinned row's left edge drags it
+(a pinned lead with its nested workers, as one block), `POST /api/pins/order` writes it and
+may only rearrange the pins that exist, and relaunch-all, restart-one and snapshot restore
+put each pin back where its session *name* was (`carryPinOrder`) — pane ids reset, names
+are the contract. **A sleeper's pin is live too** (the maintainer's ruling of 2026-10-31): its
+star (`POST /api/asleep/:name/pin`) and grip work, and one order spans both stores — a live pin
+stays pane-keyed in `PinStore`, a sleeper's stays on its record as `pinAfter`, the name of the
+row **drawn directly above it**, live or asleep, so `placePinned` draws the order back exactly.
+The order route takes sleepers as `{asleep: <name>}` and must name every pin of both kinds
+(`splitPinOrder`); sleep, wake, unpin and forget all read the group as drawn
+(`drawnPinnedNames`, `web/asleep.js`, imported by the server) — never `PinStore` alone, or a
+sleeper under a sleeper wakes at the bottom. Desktop only; the phone reads nothing about pins.
+
+**Groups** (`server/groups.js`) file folder headings under names you choose and fold them
+away. Four things are load-bearing. A group holds **folders**, not sessions — sessions rotate
+with `/clear`, folders don't. A folder is in exactly one group, enforced in `assign`, because
+the one thing worse than an unsorted rail is a session drawn twice. **Collapse now hides
+the rows that want you too** — nothing hoists them out any more — so a folded group's
+summary line leads with `N need you` (red if any is blocked, workers counted once `stuck`
+fires), and that clause is the only thing on screen standing in for them; the rail head's
+jump still reaches them without unfolding. What a collapsed group can hide is
+[rail-and-groups#what-a-collapsed-group-hides](traps/rail-and-groups.md#what-a-collapsed-group-hides),
+and the measurement of what the dot does and doesn't cover is
+[rail-and-groups#the-collapsed-groups-dot](traps/rail-and-groups.md#the-collapsed-groups-dot).
+And **a group the panel made for a team is the only kind it will ever
+delete**: `auto` on the record says which, set only by `teamGroup()`, and those hold
+worktrees the panel itself removes at close, so without reaping the heading outlives
+everything under it, permanently. Not pruning stays right for a group *you* made — a folder
+you filed comes back where you put it, empty or not. Groups written before the flag carry
+none and are read by what they hold: a hand-made group files what the rail draws (a bare
+folder name), and only a dispatch ever wrote an absolute path under `worktrees/`; empty is no
+evidence and stays yours. Reaping is guarded by emptiness alone, which doubles as the guard
+for a team group somebody hand-filed a real project into: it isn't empty, so it stays.
+
+Each group also wears a colour, assigned automatically and changeable from the `⋯` menu's
+swatch row, drawn as a spine down its header, its folder headings and its rows, with the
+selected row inside taking that colour at full strength; a folder holding exactly one
+session folds into that row's own name instead of printing a heading; and the header's `+`
+files a folder into the group, the `▾`'s own move in reverse. Its funnel narrows the rail to
+that one group (`web/rail-filter.js`), pinned and needs-you included — **drawing only, per
+browser, never a write**: the group's collapse is overridden on screen and left alone on disk,
+and a pin reorder while filtered still writes the whole order (`mergeFilteredOrder`), because
+the order route must name every pin. A room row in the rooms band carries the same funnel and
+narrows the rail to that room's members, asleep ones included, resolved by `memberRow` — the
+**same** filter, one stored value (`g<N>` or `room:<id>`), so one holds at a time across both
+kinds; an archived room lets go of it, and the band itself is never filtered. The header of an
+open group-room pane wears the same funnel, painted from that one value by `paintGroupFilter`, so
+it and the band's always agree.
+
+**Snapshot / restore** (`server/snapshot.js`) keeps one slot in `~/.foreman/snapshot.json`,
+written on a button press: `{folder, slug, tmuxSession, skipPermissions, pinned, configDir}`
+per session (`configDir` the Claude account, `null` the default), replayed a lead through `launchLead` and everything else through `createSession`. It
+holds **no groups** — those are folder-keyed and outlive any one session, so they survive on
+their own and a copy would be a second source of truth — and **no queue**, because a message
+written for a conversation that no longer exists must never be replayed into a fresh one.
+Restore is serial, skips names already live (so a second press mints no `-2`), and fails per
+entry. `benchEntries` decides what gets saved and `restoreSessions` runs the loop, both in
+`snapshot.js` so both are tested; the endpoints are the two launchers and the pins.
+
+**Relaunch all** (`+ new` → `Snapshot` → `relaunch all…`) closes every bench session with
+`/exit` and starts it again — the control for "I updated Claude Code". Two modes and no
+default; the box asks. It builds its list from the **live** roster (`relaunchEntries`) rather
+than the saved slot, so pressing it never spends the bench save, and `snapshot.json` still
+holds no session ids — restoring a saved bench is fresh, as it always was. Three guards, all
+measured: refused outright while any worker is live (a worker cannot be put back), a session
+holding anything is skipped rather than forced and named in the result, and everything is
+reported. The exits all land before any relaunch, which costs a window where the bench is
+down and buys reusing `restoreSessions` unchanged — its skip-what-is-already-live rule is
+also what handles the sessions the guard refused to touch.
+
+**Restart one** is the same loop over a list of one, from the bin's confirm box rather than a
+new row button: `relaunchBench` in `server/index.js` is the exit → wait-for-the-name →
+`restoreSessions` → re-pin loop both endpoints share, and `relaunchOne` (`snapshot.js`,
+tested) builds the entry through `relaunchEntries` and makes the refusals — a worker, a name
+`uniqueSessionName` would not mint again, a pane `heldBy` says is holding something. It
+deliberately does **not** carry relaunch-all's live-worker refusal: that exists because
+relaunch-all touches everything, and restarting a lead mid-team is the case this is for.
+`heldBy` is now the one spelling of "holding something" for both relaunches and `/exit`.
+
+**Hibernation** (`server/hibernate.js` decides, `server/hibernate-loop.js` acts,
+`server/index.js` wires; `web/asleep.js` and `web/m/asleep.js` draw) closes a session that
+has sat idle past `hibernateAfter` — **off by default**, one setting for the machine
+(`off`/`30m`/`1h`/`4h`/`12h`, spelled once in `web/hibernate-choices.js`), writable like
+`launchModel` and not an exposure key. By the maintainer's rulings of 2026-10-29 it is
+automatic only: no route or button puts a named session to sleep, and nothing ever wakes
+one by itself. It never sleeps a worker, a lead with a worker running, or anything busy,
+asking, holding a box, queued, running background work or a `/loop`, holding an unread
+reply, with something typed in its terminal, open in a browser, or set to keep awake —
+every rule in `sleepVerdict`, in words, and every doubt a no. **Sleepers ride beside the
+roster, never in it**: an `asleep` sibling on the frame, the `rooms`/`bots` precedent, so the
+needs-you stripes, notifications, the queue, pins, snapshot, relaunch, `/exit` and read state are never
+handed one. The rail draws each greyed in place — or hides them all behind the rail head's
+**awake only** toggle (`web/rail-awake.js`, per browser, drawing only, composed with the
+funnel rather than a value of it); clicking opens the conversation read-only
+with **Wake**, which is `wakeSleeper` → `startEntries` — the restore half of `relaunchBench` — on `--resume`
+of the same conversation, under the same name and role, on the **launch model**, re-pinned
+where it is drawn. A sleeper can be pinned, unpinned and dragged like any row (*Pinning*
+above). **Messages wait**: `sendOrHold` holds anything sent to a sleeping name
+(nudges, triggers, merge presses, room copies, still `handed`) in the hibernation store and
+moves it into the new pane's queue on wake, so delivery is still `PaneLock` →
+`assertNotBlocked`. A group room's pane greys its sleeping members and offers **wake N asleep**
+(`POST /api/rooms/:id/wake-asleep`): the same `wakeSleeper`, serially, holding `relaunching`
+across the whole run, a human press only. **Keep awake** is per session, by tmux name, and a group room's header sets it for every
+member it can reach (`roomKeepAwake`, `web/rooms-pane.js`): one POST per member through the same
+route, a human press only, waking nobody, and skipping a member with no live row and no sleep
+record rather than storing it. **Forget** (the bin on a
+sleeping row) drops the record and its held messages and leaves the transcript on disk — and is
+no longer the only way to drop them: the `×` on a sleeping row's `waiting N` (desktop only, one
+click, no confirm, `DELETE /api/asleep/:name/held` → `dropHeld`) drops the held messages alone
+and leaves the sleeper asleep and wakeable.
+Everything is keyed by name in `STATE_DIR/hibernate.json`, which carries unknown keys through;
+launches reserve sleepers' names, a save includes them, a restore skips them. A panel restart
+resets every idle clock, by design. A sleeper's transcript is **claimed** while its record
+stands, so no receipt-less sibling can be inferred onto it after a restart —
+[binding#a-sleepers-transcript-is-its-folders-freshest](traps/binding.md#a-sleepers-transcript-is-its-folders-freshest).
+
+**The room reads as three tiers of loudness, not three shapes any more.** Tier 1
+(`system`, `conflict`) is a git-log row: a 2px gutter carries the colour a frame used to
+carry, keyed on `event` — green for a dispatch, amber for a conflict, dashed grey for a
+task merely `pending`, accent for a lead's own self-merge, plain `--ink-muted` for
+everything else, the server-stamped events (`closed`, `pr`, `started`, `model`,
+`effort`, `account`, `unasked`) included. Tier 2 (`chat`, `status`, `answer`, legacy `link`) is the panel's own rooms
+bubble, full column width, one `--peer-N` hue per speaker on the pill and nowhere else; the
+lead's line keeps the accent edge and 7% tint instead of a hue, and a `lead → [worker]`
+line draws the recipient as that worker's own pill, from the same `roomPill` function both
+ends of the line go through. What gives the bubbles any traffic at all is that a worker's
+report is posted **as the worker** — `from: <task id>`, `kind: 'status'` — rather than as a
+`system` line from `panel` about it, which is how a multi-paragraph summary used to arrive
+dressed as one-line machinery. `report: 'review'` on the entry carries the fact that it
+*is* the done report, shown as a `review`/`plan` tag in the author line; the lead reads it
+out of `room_read`. Tier 3 (`escalation`, `alert`) is the one framed, tinted, red card
+left — the two share it and are told apart only by the author line and tag, a worker's name
+against `panel`. A self-merge's own evidence list folds behind `N checks ›`, closed by
+default. Everything else in the room is machinery and stays `system`.
+
+**Every session the panel launches starts on an explicit model.** `+ new`, `⧉`, snapshot
+restore, relaunch all, restart one and a team lead all pass `--model <launchModel>` — read
+from `config.json` at each launch, so no restart, defaulting to `DEFAULT_LAUNCH_MODEL`
+(Opus 5.5) and refusing an id `worker-models.js` does not list, aliases included. It is not
+an exposure key: a LAN peer may change it, as it may launch a session. Workers keep their own
+`--model` from `resolveWorkerModel`. The snapshot deliberately saves no per-session model.
+
+**More than one Claude account** (this file's "Accounts" has the shape,
+`traps/accounts.md` the measurements). The panel reads **every known config dir** — the
+default `~/.claude` plus each `CLAUDE_CONFIG_DIR` seen on a live pane, detected and never typed
+in, `server/account.js` the one spelling of each — for transcripts, the peer registry, plan files
+and the `/` menu, and tags every session with its account (a nickname, else the folder; never
+the email). Six rules hold it together. **A pane binds only transcripts under its own account's
+root**, and the scan never ships without that fence. **The hook and status line are installed per
+config dir by a human press and never by themselves**, because an install reaches that
+account's running sessions within seconds. **The gauges are one pair per account**, keyed off the
+payload's `transcript_path`, and a payload with no resolvable account is ignored. **Every launch
+carries its account** (`configDir`, `null` the default) through `+ new`'s picker, `⧉`, restart,
+relaunch-all, wake and restore, refuses a resume onto an account that lacks the conversation
+and a bypass launch onto one that never accepted bypass mode, and leaves a default launch
+byte-identical. **A worker runs on its lead's account**, read live at dispatch, and a dispatch
+onto an account with no panel hook is refused with nothing created. **A move to another account
+copies and never touches the original, so the return trip is refused.** And every endpoint
+takes a position in the *detected* list, never a path, because the panel answers the LAN with no
+auth; an account choice is a launch input and not an exposure key, and the panel writes nothing
+into a config dir but its own two Install entries.
+
+**Row and header controls**: `⧉` duplicates a session into the same folder, the bin `/exit`s
+one behind a confirmation, a folder icon opens the project in Finder, and `recent` drops the
+filing for one recency-ordered list.
+
+**The briefs modal** (`briefs` in the rail head, `server/briefs.js`, `GET /api/briefs`,
+`web/briefs-tabs.js`) shows all four briefs a session here is launched reading — lead,
+worker, planner and the machine-wide standalone one — for a chosen team repo, built by the
+functions the launch itself calls. Read-only, a GET and nothing beside it, and it creates
+nothing on disk: `ensureTeam` is deliberately absent, so opening it on a repo with no team
+renders from `teamDefaults` rather than seeding one. It shows the *next* generation and says
+so; the refresh control it does not have is the known gap above.
+
+**Rooms** (`server/rooms.js` the store, `server/rooms-line.js` the resolution and the
+envelope, the `group rooms` block in `server/index.js` the only part that touches a pane,
+`web/rooms-band.js` / `rooms-create.js` / `rooms-pane.js` the three pure modules the browser
+side is built out of) are named places where up to **8** peer sessions coordinate: a member
+posts once, the panel appends one entry and types a copy into every *other* member's terminal
+through `sendOrQueue` → `PaneLock` → `assertNotBlocked`, the same guarded path as everything
+else it types. Six things hold it together and none of them bends. **Only a human makes a
+room or changes its membership** — there is no create, join or add tool, deliberately, because
+membership is who may type into whose terminal and that is never a session's call to make.
+**Workers are never in one**, by an
+allow-list on role (`participant` in `observe.js`, an allow-list because kinds have already
+grown once here) and again by the panel refusing them at the endpoint. **Two prefixes, never
+a third**: `> ` is *not the maintainer* — any other **session**, which may be nobody's lead —
+and `| ` is the maintainer's own word, which authorizes. **The word
+is `handed`**, never *delivered* and never *read*. **State is under `STATE_DIR`**, resolved:
+`rooms.json` rewritten wholesale from memory (so unknown keys are carried through, or a
+rollback past this feature deletes rooms — `TaskStore`'s erasure) and `rooms/<id>.jsonl`
+append-only, never rewritten. And **nothing about rooms joins `composerSig`**, because a
+message landing in a room would otherwise take the textarea out from under whoever is typing.
+Archiving closes a room to posts and deletes nothing — from the pane header or from an open
+row's own control in the band, both behind the same two-step confirm; the rail band folds archived ones away
+and its head is deliberately outside the `has-rooms` gate, since `+ room` is the only way to
+make the first one. **`@name` decides who gets a copy** (the maintainer's ruling of 2026-11-20,
+reversing 2026-09-05's "narrows nothing") — a post naming members is typed to those members
+only, no mention or `@all` is everyone, and the log keeps every post with who it was handed to
+(`narrowedTo` on a narrowed one), so nothing in a room is private. `addressing` is the one
+parse and `deliveryFor` the one decision, both writers go through them, and narrowing only
+ever removes members from the guarded fan-out; the trap above has the rest. **A
+delivery is one line and a body** (`server/room-header.js`): the header names who spoke, the
+room by name *and* id, who got a copy relative to this reader, and which of the two
+speakers it is — and nothing else, because the roster is `group_list`'s answer and the rule is
+the standing brief's, and repeating either per post cost a reader a paragraph a turn. In the
+recipient's own transcript it draws as a folded chip, the notice chip's register; how it is
+recognised there is the trap above, and it is sharper than it looks.
+
+**The cost, which lands on every session and not only on members**: an ordinary session the
+panel launches now carries a short standing brief about rooms and one extra MCP server
+(`server/session-launch.js`, two static files under `STATE_DIR`, four launch sites). It is
+small, it names no repo and no person, and it is unavoidable — a session cannot be told about
+rooms by a message, because it forgets — but it is a change to every session opened from the
+panel, not only the ones put in a room.
+
+They sit beside two things they are not. The **team room** is one lead and its workers,
+vertical, untouched by any of this. **Peer messages** (`server/shared-room.js` plus the
+`observe.js` collector) is an observation log of native peer traffic with no writer and no
+reader on the session side — a room is where sessions write *into*, peer messages is where the
+panel *reads from*. this file documents both.
+
+**And peer messages is `shared` in every identifier it has, on purpose.** The panel's label,
+the pane header and the docs read `peer messages`; `SharedRoomStore`, `shared-room.jsonl`,
+`GET /api/shared-room`, the `subscribe-shared` / `shared` / `shared-append` / `markSharedRead`
+frames, `.shared-*` and `rail-shared` all still say `shared`. That is the 2026-09-05 rename
+read the safe way rather than a rename somebody abandoned: renaming a store class and three
+socket frames for a label is a large diff whose failure mode is **silent** — a frame the
+client no longer switches on — and `peer_*` beside `peers.js` would be exactly the sibling
+name the `room_*` / `group_*` rule refuses
+([mcp-and-naming#group-rooms-and-the-sibling-name](traps/mcp-and-naming.md#group-rooms-and-the-sibling-name),
+and [one-spelling](traps/one-spelling.md) for the family it belongs to).
+`server/shared-room.js`'s header says the
+same thing from the store's end; do not "fix" the mismatch without deciding to.
+
+**Links are retired, and a room is what replaced them.** The panel used to run *links*: a
+private line between the team **leads** of two projects, opened from a project's own aside,
+drawn as a band at the foot of the rail, with `link_open` / `link_send` / `link_list` /
+`link_read` / `link_close` on the lead's tool surface and a copy of every message kept in both
+teams' rooms. All of it is gone — the store, the routes, the roster field, the rail band, the
+tools and the brief section. Retired on **2026-09-05**, the date every comment in the tree
+carries; the last of the code went on 2026-09-06 (PRs #85, #86, #88, #89, #90). A room does the
+same job with a shared record, a name and a log you can scroll, and **a room with one member is
+legal** (`GroupRoomStore` has a maximum of eight and no minimum): that one-member room is the
+real replacement both for a link and for the `@` composer peer messages used to carry.
+
+Three things outlived the deletion on purpose, and none of them is a leftover to tidy. The
+`> ` / `| ` envelope was **lifted into `server/envelope.js` before** the module went, precisely
+so rooms would never import from something scheduled for deletion — its header is the story of
+that lift, and `test/envelope.test.js` exists so the refusals stay proven from a file that
+still exists. `LINK_MARK` moved into `normalize.js` with its anchored `[link] ` match, because
+the `[link] ` records already sitting in transcripts on this Mac must still read as what they
+were. And `roomLinkPill` with the two `kind === 'link'` branches beside it in `web/app.js`
+stays, because `room.jsonl` is append-only and holds two dozen link entries across four team
+rooms that a reader still has to be able to see. `~/.foreman/links.json` is left exactly where
+it is — unread, unmigrated, undeleted: it is the only record of what was ever linked, deleting
+a maintainer's state file is not a code change's call, and leaving it makes a revert clean.
+
+**Bots** (`server/bots.js` the store, `server/bot-subs.js` the subscriptions,
+`server/context-window.js` the one context rule, `helper/foreman-helper.mjs` the shipper,
+`web/bots-band.js` the band) are headless deployments — a cron job running `claude -p`, a
+chat bridge, an Agent SDK loop in a VM — that the panel watches and never runs. A helper
+beside each one dials out with its own token and appends every transcript line to the
+panel's own copy, byte-identical and kept 90 days from its last record; each deployment is
+one row in the rail's **bots** band and a read-only pane. **Bots are not in the roster, and
+that is the design rather than a gap**: they ride the roster frame as a sibling `bots` field,
+exactly as rooms do, so the "only sessions with a live pane" rule stays literally true and
+every consumer of the session list — the needs-you stripes, notifications, pins, groups, snapshot,
+relaunch, `/exit`, the queue, read state — is never handed one. An allow-list across fifteen
+consumers is fifteen places to forget; a list they are never given has nothing to forget.
+So a bot has no pane id, nothing can type into it, every `/api/sessions/:id/…` route answers
+`404` for its conversation ids, and nothing about it asks for attention (a quiet helper is a
+**grey** dot, never red). It has its own routes (`/api/bots/…` — three token-gated writes
+for the helper, ungated reads like every transcript), its own frames, its own subscription
+map and its own pane kind. Phase 1 is read-only; phase 2 (a message into the bot's own inbox,
+never a terminal) is outlined and unbuilt. `bots.md` is the deployment contract and the
+panel side; `helper/example/` is the bench container every claim there was demonstrated
+against, and no real deployment uses it.
+
+**The panel runs under launchd** — `npm run install-agent` writes and bootstraps the plist,
+`npm run restart-panel` is the day-to-day restart. Its two log files are trimmed once at
+boot, and that policy is deliberate: copy aside, truncate in place, one `.1`, boot only, no
+`newsyslog`, and the file logs are *not* dropped in favour of the unified log, because
+`tail -f` is how this thing is actually debugged. What launchd does, as against what
+reasoning about it predicts, is in the Traps above — the silent port collision first.
+
+**It installs as an app**, out of `web/` with no server change: a manifest and a generated
+icon set for each of the two views, plus an opt-in macOS notification when a session walks
+into something it cannot get past. The transitions come off the roster the panel already
+broadcasts, so no socket event was needed. The honest limit of any bench here is worth
+stating, because it applies to every future icon change: a bench can show that Chrome parses
+both manifests without error, that every icon they name is served, and that a real session
+walking into a real prompt raises exactly one notification which opens that session when
+clicked. It cannot press "Add to Dock" — whether an icon looks right in the Dock and on a
+Home Screen is a pair of eyes.
+
+**Not built, and not oversights.** A search index across transcripts: wanted, unbuilt.
+Authentication: a stated non-goal, argued and decided — see the exposure trap above before
+reaching for it. And anything that merges a PR, kills a worker, or approves a plan without a
+human saying so: see the five rules under *The team*.

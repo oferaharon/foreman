@@ -43,6 +43,8 @@ is genuinely true. A `sendfile` attachment is bytes on disk that can be overwrit
 two opens, so it gets `no-store` plus an `ETag` off `mtime`+`size` instead — the same header
 on both would pin the first version of a screenshot in the browser forever.
 
+*Guards:* `server/index.js` (`GET /api/sessions/:id/output/:uuid/:index`) · `server/outputs.js`.
+
 ## A Write of an existing path
 
 **A `Write` of an existing path is `update`, not `create`.** `outputBlocks` keys on
@@ -63,6 +65,8 @@ stayed on screen under the winning one. PR #138's bug; scoped to these two rathe
 blanket `[hidden]` override, which would have to be proven safe against every other `hidden`
 toggle in the stylesheet.
 
+*Guards:* `web/styles.css` (`.files-grid`, `.files-list`).
+
 ## When the files view refreshes
 
 **The refresh must key on the `toolUseResult` record landing, not the tool call going out.**
@@ -74,6 +78,8 @@ PR #142's fix re-asks at the one place a chip's own resolved-but-unlinked path c
 answer — where the matching `tool_result` patches the chip in place — which is also why it
 cannot loop: a refresh that finds nothing leaves the chip unlinked and nothing re-triggers
 until the next result.
+
+*Guards:* `web/app.js` (`scanOutputs`) · `web/files-new.js` (`anyNewOutput`).
 
 ## The PAT substring in a worktree path
 
@@ -87,6 +93,8 @@ named for "node-path" that tripped it: the scan still reads the serialised bytes
 two absolute paths (`command` and `args[0]`) replaced by placeholders first — and asserts the
 placeholders landed, so a change of shape cannot quietly turn the scan into a scan of
 nothing.
+
+*Guards:* `test/session-launch.test.js` · `server/session-launch.js`.
 
 ## The gallery reads the whole file
 
@@ -103,6 +111,8 @@ field is what decides, because every reply names its parent in `parentUuid` and 
 take-the-first-match would return the wrong image for any record that has children, which
 is all of them.
 
+*Guards:* `server/images.js` (`scanImages`, `readImage`).
+
 ## Thumbnails
 
 **A thumbnail with `width: auto` is zero pixels wide until its bytes land.** Measured: a
@@ -115,3 +125,5 @@ Same family as the `requestAnimationFrame` / `ResizeObserver` trap the room pane
 `document.visibilityState` is still the first thing to check. The strip loads eagerly
 anyway (one turn, one to three images, nothing to defer); the gallery keeps `lazy` because
 it can hold ninety.
+
+*Guards:* `web/styles.css` (`.img-thumb img`).

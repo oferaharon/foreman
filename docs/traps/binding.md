@@ -76,6 +76,8 @@ before** rather than skipping the event, which is what stopped that header (and 
 fix to the command) from reaching a machine that had already run the installer once. See the
 socket trap below for the second half of the same lesson.
 
+*Guards:* `server/install-hook.js` · `server/status.js` (`ingest`) · `POST /hook`.
+
 ## `install-hook.js` installed at import
 
 **`server/install-hook.js` called `install()` at module scope, so nothing could import it — an
@@ -128,6 +130,8 @@ construction, since neither call passes `-L` or `-S`. It memoises only a **real*
 retries a miss, because the panel usually boots before any tmux server exists and caching
 that `null` would disarm the guard permanently.
 
+*Guards:* `server/install-hook.js` (`X-Tmux-Socket`) · `server/tmux.js` (`tmuxSocketPath`) · `server/status.js` (`ingest`).
+
 ## The asymmetry is the fix
 
 **The asymmetry is the fix, and it is deliberate rather than an oversight.** A receipt
@@ -164,6 +168,8 @@ confirmed what the wire actually carries rather than inferring it —
 `content-type: application/json`, `x-tmux-pane: "%12"`,
 `x-tmux-socket: "/private/tmp/tmux-501/default"`.
 
+*Guards:* `server/status.js` (`ingest`) · `server/install-hook.js`.
+
 ## A transcript's `cwd` moves
 
 **A transcript's `cwd` moves; the folder it lives in doesn't.** Claude Code stamps `cwd`
@@ -178,6 +184,8 @@ as a dash>`, which is named at launch and never rewritten — `sameWorkspace` in
 transcript that wandered *into* this pane's directory used to match on `cwd` and bind
 wrongly. The rail groups by the pane's launch folder for the same reason — a row must not
 hop headings, and out of the group you filed it under, mid-conversation.
+
+*Guards:* `server/binding.js` (`sameWorkspace`) · `server/transcript.js` (`probe`).
 
 ## A sleeper's transcript is its folder's freshest
 
@@ -294,3 +302,5 @@ pane alone, then a second-account `-p` run — stayed `pane-only`.
 **The other readers of an account's folder** — the peer registry (`peers.js`, `observe.js`), the
 plan-file route and the `/` command menu — read the pane's own account the same way, one spelling
 from `server/account.js`; the list is in [accounts](accounts.md#a-second-account-keeps-everything-in-its-own-folder-and-reads-none-of-the-defaults).
+
+*Guards:* `server/binding.js` (`sameAccount`) · `server/account.js` (`KnownConfigDirs`, `configDirOfTranscript`) · `server/sessions.js` (`#scanTranscripts`).

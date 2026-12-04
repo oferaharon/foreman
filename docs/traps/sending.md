@@ -14,6 +14,8 @@ The lock lives in `claim.js` — `PaneLock` takes it *before* re-reading the pan
 for a beat after delivery. Both the send endpoint and the queue flusher go through it;
 neither types directly.
 
+*Guards:* `server/claim.js` (`PaneLock`) · `server/queue.js` (the flusher) · `POST /api/sessions/:id/send`.
+
 ## An interrupt fires no hook
 
 **An interrupt fires no hook, and the receipt it leaves behind lasts ten minutes —
@@ -74,3 +76,5 @@ started; Claude Code absorbs it as a follow-up rather than losing it, and `COOLO
 covered when a human typed in the terminal. Widening `WORKING_RE` is the real fix and was
 left alone deliberately — it changes the roster status of every session in the panel and
 wants its own fixture. Weigh that 1.8s against the ten minutes it bought.
+
+*Guards:* `server/status.js` (`StatusEngine#interrupted`) · `server/claim.js` (`PaneLock#claim`) · `server/tmux.js` (`WORKING_RE`) · `mcp/foreman.js` (`SETTLE_MS`).

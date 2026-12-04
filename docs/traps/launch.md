@@ -95,6 +95,8 @@ anything was saved the saved models were already the drifted ones. The setting i
 `launchModel` in the panel's `config.json`, a picker in the settings box; workers are
 excluded, because their model is the lead's per-task call through `resolveWorkerModel`.
 
+*Guards:* `server/session-launch.js` (`launchModelArgs`) · `server/launch.js` (`claudeCommand`) · `server/index.js` (`launchLead`).
+
 ## Relaunching the whole bench can take the tmux server down
 
 **Relaunching the whole bench can take the tmux server down with it, and pane ids restart
@@ -123,6 +125,8 @@ press instead; its backdrop covers the rail for the whole restart, so nothing el
 moved them. Hibernation is a third way a session leaves the roster, and there the pane
 does *not* let go: `followIntoSleep` (`web/asleep.js`) keeps it on the sleeper, read-only,
 and `wokenSession` takes it back to the live row after a Wake.
+
+*Guards:* `server/snapshot.js` (`relaunchEntries`, `liveSessionNames`) · `server/pins.js` (`set`) · `web/app.js` (`confirmClose`).
 
 ## A relaunch into a folder whose trust was never recorded
 
@@ -253,6 +257,8 @@ Both obvious tests for "a box the panel must not treat as an ordinary prompt" st
 this screen on both builds. It has no `dialog`, so the picker test misses it; it has a
 prompt, so the unreadable-box test misses it. It is a box we read *perfectly* and then
 handle specially.
+
+*Guards:* `web/trust-gate.js` (`parseTrustGate`) · `server/tmux.js` (`parsePane`) · `server/permission.js` (`OPTION_RE`) · `test/fixtures/pane-trust-gate{,-narrow}.txt`.
 
 ## The wording changed, and the panel shipped a button on it
 
@@ -424,6 +430,8 @@ sleep loop's bench (item 2) answered it — the woken session rebound to its own
 went back under its pin — and the next two sections are what that bench and the planner's
 measured on the way.
 
+*Guards:* `server/hibernate.js` (`CronWitness`, `lockBlocks`) · `test/fixtures/cron-*.jsonl`.
+
 ## Hibernation is the third place the panel ends a session
 
 **Hibernation `/exit`s a session nobody pressed anything to close, so it is off by default,
@@ -574,6 +582,8 @@ the name and report *"did not close in time — still running"*, leaving the box
 pane. Hibernation refuses any session with background work and Escapes the box as a
 backstop.
 
+*Guards:* `server/exit-box.js` (`parseExitBox`, `isExitBox`) · `server/exit-session.js` (`exitAndWait`, `waitNamesGone`) · `POST /api/team/tasks/:id/close` · `test/fixtures/dialog-exit-background*.txt`.
+
 ## `/exit` and `--resume` leave different marks, so the idle clock has four inputs
 
 **`/exit` writes a timestamped record and `--resume` writes only an untimestamped one, so a
@@ -626,6 +636,8 @@ own name against itself. A wake passes an empty `reserved`, and refuses instead 
 session already holds the name — a stranger took it, and coming back as `-2` is exactly what
 the reservation exists to prevent.
 
+*Guards:* `server/launch.js` (`createSession`'s `reserved`) · `server/snapshot.js` (`restoreSessions`, `drift`) · `server/index.js` (`launchLead`, the wake).
+
 ## The hibernation choices are spelled once
 
 **`HIBERNATE_CHOICES` is spelled once, in `web/hibernate-choices.js`, and both the settings
@@ -651,6 +663,8 @@ rolling forward. `HibernateStore` is the opposite shape (it carries unknown keys
 a sleep record without `configDir` is read by its transcript's root, then as the default
 (`recordConfigDir`).
 
+*Guards:* `server/snapshot.js` (`SnapshotStore#load`, `save`) · `server/account.js` (`recordConfigDir`).
+
 ## Bypass onto another account stops on a warning the panel will not answer
 
 **A `--dangerously-skip-permissions` launch on a config dir whose `settings.json` lacks
@@ -664,6 +678,8 @@ settings. `bypassConfirmProblem` (`server/account.js`) reads the target dir's ow
 restore, and before the `/exit` for restart-one, relaunch-all and a sleep. Only that one file
 is read, so a key set in some other settings layer is refused anyway — the safe direction. The
 default dir is never asked, which is what keeps its launches byte-identical.
+
+*Guards:* `server/account.js` (`bypassConfirmProblem`, `resumeRootProblem`) · `server/launch.js` (`claudeCommand`, `createSession`) · `test/fixtures/dialog-bypass-confirm*.txt`.
 
 ## A move to another account is one-way, and the original is final only after `/exit`
 
@@ -693,4 +709,6 @@ partial copy is the human's to look at. The copy keeps a fresh mtime on purpose:
 prefers the newer of one session id seen under two roots, and that must be the copy. MEASURED
 on node 26 here: `fs.copyFile` and `cp` give a fresh mtime as well; `cp -p` or a `utimes` would
 not.
+
+*Guards:* `server/move-session.js` (`planMove`, `copyConversation`, `moveSession`) · `POST /api/sessions/:id/move`.
 

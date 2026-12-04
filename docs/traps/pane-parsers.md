@@ -31,6 +31,8 @@ classified. `web/trust-gate.js` reads labels and copy, never a `kind`, so no rul
 `classify` decides whether the gate is answerable, and moving its kind would only edit a
 recorded measurement.
 
+*Guards:* `server/permission.js` (`classify`, `parsePrompt`) · `web/app.js` · `web/m/cards.js`.
+
 ## A wrapped option label, and the tip line
 
 **An option label wraps, and the run walk used to break on the tail.** At 70 columns that
@@ -140,6 +142,8 @@ which is the end-to-end proof. Raising the three-option box needs no Allow first
 `navigate` call with an explicit tab id goes straight to it. The mode line the box hides
 reads `⏸ manual mode on`, which `MODES` already knew; it was never a suspect in the end.
 
+*Guards:* `server/permission.js` (`ESC_ROW_RE`, `joinTitle`, `classify`) · `test/fixtures/prompt-chrome*.txt`.
+
 ## A box taller than the pane scrolls its head away
 
 **A permission box taller than the pane keeps its options and gives up its top, and draws
@@ -194,6 +198,8 @@ Proved end to end on a scratch panel: the 80×23 box re-raised, read as `Yes`/`N
 box `needs-decision` (its `DECISION_RE` matches `Do you want to`), so `assertNotBlocked` was
 never fooled; it was only the answer that could not be given.
 
+*Guards:* `server/permission.js` (`SCROLLED_RE`, `COUNTDOWN_RE`, `dropNotice`) · `test/fixtures/prompt-bash-dangerous-rm*.txt`.
+
 ## Permission prompts never reach the transcript
 
 **Permission prompts never reach the transcript.** The pane is the only source — and the
@@ -209,6 +215,8 @@ Code is drawing somewhere to type, nothing above it is waiting on an answer.
 card *first* and fall back to the permission bar, not the other way round — with the
 branches in the other order the panel showed "the prompt could not be read" while holding
 a perfectly parsed question.
+
+*Guards:* `web/app.js` (`buildComposer`) · `web/m/cards.js`.
 
 ## A blocked session reports no model
 
@@ -272,6 +280,8 @@ repaint signature, not decoration: without it a button reading `use` stays behin
 that now sends — and it lives in `web/prefs.js`, imported by the desktop and by both phone
 files, because `/` and `/m/` are one origin and two spellings of one `localStorage` key is
 a setting that appears to work. `web/trust-gate.js`'s reasoning, in the trust-gate trap.
+
+*Guards:* `server/ghost.js` (`parseGhost`, `rememberGhost`) · `server/tmux.js` (`readGhost`) · `web/prefs.js`.
 
 ## The agent panel below the composer
 
@@ -347,11 +357,17 @@ And the elapsed time and tokens **never reach the roster** (`background.running`
 name}`): the roster is broadcast on a diff, and two numbers that move every poll would
 rebroadcast every busy session every two seconds.
 
+*Guards:* `server/tmux.js` (`stripAgentPanel`, `parseBackground`) · `server/sessions.js` · `test/fixtures/pane-agents-*.txt`.
+
+*Guards:* `server/agents.js` (`agentList`, `collectAgents`) · `server/tmux.js` (`parseAgentRow`) · `server/normalize.js` (`parseTaskNotice`) · `web/app.js` (`renderBackgroundLine`).
+
 ## The footer's rotating slot
 
 **The footer's right-hand slot rotates.** It shows `/rc`, "new task? /clear to save…",
 and *sometimes* effort. Read effort from the transcript (`effort` on every assistant
 record), never by scraping. Model and `ctx:` are stable in the footer and are read there.
+
+*Guards:* `server/transcript.js` (`effort`) · `server/sessions.js` · `server/tmux.js` (the footer scrape).
 
 ## The effort slider
 
@@ -411,6 +427,8 @@ reply, so `probe`'s 64 KB tail window never reaches the assistant record. It goe
 once a session has a few turns. See
 [transcript#probe-samples-head-and-tail](transcript.md#probe-samples-head-and-tail).
 
+*Guards:* `server/effort.js` (`parseEffortDialog`, `commitKey`) · `web/app.js` (`buildEffortPicker`) · `test/fixtures/dialog-effort-v296*.txt`.
+
 ## bypass permissions is not a mode
 
 **`bypass permissions` is on the mode line but is not a mode.** A session started with
@@ -437,6 +455,8 @@ commands execute). Multi-line → bracketed paste (`-l` would submit each line s
 Before either: `C-u` to clear the prompt, and re-check the pane still runs Claude — the
 roster is up to a poll stale, and a session that exited leaves a shell that would
 *execute* your text. Force `LC_ALL` or `-l` mangles non-ASCII.
+
+*Guards:* `server/tmux.js` (`sendText`).
 
 ## A modal makes a session look idle
 
@@ -540,6 +560,8 @@ moves the cursor there, so `planAnswer` appends `Enter` (`needsConfirm`). Both b
 were pressed by hand in a scratch session — a plain box still selects on the digit alone,
 and previews are single-select only, so a multi-select never takes this path.
 
+*Guards:* `server/question.js` (`stripPreviewPanel`, `planAnswer`) · `web/m/cards.js`.
+
 ## Attaching a Terminal resizes the pane
 
 **Attaching a Terminal resizes the pane, and pane width is an input to every parser here.**
@@ -558,6 +580,8 @@ bring the button back, and one you open has to make it go away; a launch-time fl
 neither. It is also the one control in the header that sends no keys, which is why it has
 no `assertNotBlocked` guard: there is no keystroke to land in the wrong place.
 
+*Guards:* `server/launch.js` (`attachTerminal`) · `test/fixtures/`.
+
 ## A multi-select's keys are a diff
 
 **A multi-select's keys are a diff, not a selection.** The box remembers what is ticked, so
@@ -570,3 +594,129 @@ what the pane shows and presses only the difference — `test/question.test.js` 
 what is about to be sent; the endpoint re-parses it and refuses the submit digit unless
 every chosen label appears there. Selections made and nothing submitted is a recoverable
 state. A wrong answer sent on the user's behalf is not.
+
+## Five screens, five parsers
+
+Moved here from `CLAUDE.md` on 2026-12-03 to keep that file small, unchanged apart from link paths. Where it says "the Traps above" or "the trap below", it means the Traps index in [`CLAUDE.md`](../../CLAUDE.md).
+
+**Five screens, five parsers, and they must keep refusing each other's boxes.**
+`permission.js` (a permission prompt — every yes past the plain one is broader, and there
+can be more than one of them), `question.js`
+(`AskUserQuestion` — a digit toggles, advances or submits depending on the layout),
+`plan.js` (the box that ends plan mode — option *1* is the broad yes, and it can be "clear
+context and bypass permissions"), `model.js` (`/model` — where a digit commits **as the
+global default**, so the cursor is stepped and `s` commits instead, and where `s` sometimes
+raises a second box that *is* answered by a digit) and `effort.js`
+(`/effort` — not a list at all but a marker on a track with an Ultracode toggle beside it,
+where Enter writes a default for every future session and, since v2.1.296, `s` commits for
+this session only and is what the panel presses). They look
+alike on screen and answer nothing alike. `test/plan.test.js`, `test/model.test.js` and
+`test/effort.test.js` pin the cross-refusals; keep it that way.
+
+**And there is a sixth screen, which for a year nothing was allowed to answer.** The
+folder-trust gate looks like an ordinary permission box — full prompt, no `dialog`, a row
+`Yes, I trust this folder` — so the panel has to *recognise* it in order to treat it as
+anything else. `web/trust-gate.js` is that one witness and now also its reader, shared by
+`parsePane`, the desktop composer, the phone, the answer endpoint and the dispatch. Two
+things about it that a reader will otherwise re-derive wrongly. **Claude Code v2.1.257 draws
+it unnumbered with the cursor on `No`**, where v2.1.247 numbered it and started on `Yes`, so
+`OPTION_RE` cannot read it and `parseTrustGate` does — without loosening the shared regex,
+which is what keeps the five parsers refusing each other. And **the panel may answer it**,
+by the maintainer's ruling of 2026-09-19, made with the LAN exposure put to him plainly and
+reversing the standing refusal: the answer is a cursor walk, never a digit and never a blind
+`Enter`. See the trap under Traps before touching any of it.
+
+**And one seventh thing that is a parser but is not a screen.** `ghost.js` reads the
+composer's *suggested next prompt* — dim text inside the input line rather than a box over
+it — so it refuses nothing and is refused by nothing; it simply answers `null` for every
+pane that is not idle with a suggestion in it. It is the only reader in this repo of
+`capture-pane -pe`, and the only one that would be wrong to fold into `parsePane`. Its trap
+is under Traps and it is sharper than its size suggests.
+
+## The model picker
+
+Moved here from `CLAUDE.md` on 2026-12-03 to keep that file small, unchanged apart from link paths. Where it says "the Traps above" or "the trap below", it means the Traps index in [`CLAUDE.md`](../../CLAUDE.md).
+
+**In `/model`, a digit *commits*, and commits as the global default.** Not "moves the
+cursor", not "selects and waits for Enter" — pressing `4` picks Sonnet **and** rewrites
+`model` in `~/.claude/settings.json` for every session you start afterwards. Measured the
+expensive way: it happened, and the file was restored from a backup taken minutes before.
+Every other numbered screen here is answered by the option's own digit; this is the one
+where a digit is the thing you must never send. `server/model.js` steps the cursor with
+`Down`/`Up`, re-reading after each press, then commits with `s` — and `Enter` is never
+sent from the panel at all. **Back `~/.claude/settings.json` up before touching that
+dialog by hand.**
+
+**…and `s` is not always the last key.** If the conversation is already cached for the
+model it is leaving — meaning a message has been sent under it — one more box appears:
+`Switch model?`, `1. Yes, switch to X`, `2. No, go back`, and **until it is answered
+nothing has changed**. It carries no key-hint footer at all, so it reads as
+`needs-decision` with no prompt behind it — a shape this file used to attribute to the
+trust gate as well, wrongly; that one has a full prompt — which is exactly how it was
+found: the panel reported a model it had not set, over a session now blocked on a box
+the browser couldn't draw. Here a digit *is* the answer (it selects and submits, and the
+session-only scope survives it — measured, `settings.json` untouched), so the endpoint
+presses the yes row's own digit after checking the model it names is the one that was
+clicked, and Escapes back out if it isn't. Note `Esc` goes back to the **picker**, not to
+the composer: `closeModelDialog` presses and re-reads rather than pressing once. Whether
+the box appears at all depends on the cache, so both paths are live — a fresh session
+switches on `s` alone.
+
+**…and on a short pane it is not a list at all but a window onto one, which is how the
+panel came to strand a session behind a box it had opened itself.** At **80×23** — the
+size the panel's own attach-terminal button shrinks a pane to, because a default macOS
+Terminal window is 80×23 — Claude Code v2.1.257 draws the picker as a **three-row
+scrolling window**: `↑`/`↓` in the *cursor column* where `❯` goes, and a `… +2 models`
+row. `↓ 3.` does not match `OPTION_RE`, so the run came back as 1..2 or as 3..4 — not a
+1..N run — and `parseModelDialog` answered **null**. `POST /model` then stepped once,
+re-read null, answered 409 "the model picker is not open" and **left the box up**; every
+later `/model/open` answered 409, `closeModelDialog` returned `true` without pressing
+Escape *because it asked the same failing parser*, and the composer stayed blocked until
+somebody pressed Esc in the terminal. Hit live, on a lead.
+
+Four measurements, taken in the sandbox's `alpha`, and the first is the one that decides
+where to look. **It is height, not width**: 220×23 windows exactly as 80×23 does, while
+220×50 draws all five rows — so a wide capture proves nothing here and the fixtures are a
+matched set at both sizes. **A marker is never the cursor**: with the cursor on the edge
+row the marker is simply not drawn, so `↑`/`↓` can be blanked without ever losing a `❯`.
+**`… +N models` counts everything hidden, not what is below** — `+2` at the top of the
+list and `+2` at the bottom — so `visible + N` is the length of the list; true at every
+size the panel produces and **one short at 60×10**, where the window degenerates to a
+single row, which is why nothing is decided by it. And **the list wraps**: `Down` from the
+last row lands on the first.
+
+Two rules come out of it. The window is flattened **inside `model.js`** — marker column
+blanked, `… +N` lifted out, the run rebased to start at 1 and the offset added back — so
+`OPTION_RE` and `readOptionBlock` are untouched and the other four parsers see nothing
+new; loosening the shared regex to admit `↓ 3.` would have taught every screen in the
+panel to read a scroll marker as part of an option. And **getting out must not depend on
+reading**: `modelDialogOpen` / `modelConfirmOpen` are witnesses by title and footer alone,
+and every path that used to abandon an unreadable picker now Escapes it and says so. A box
+the panel opened and cannot read is a box it must close.
+
+What the endpoint does with all that: `/model/open` walks the cursor round the list with
+arrow keys — the only keys in this dialog that commit nothing — merging what each window
+shows, then walks it back to where it found it, so the browser's menu offers all five
+models. **The stall test is the cursor, not the yield**, and that is the one trap inside
+the fix: written as "two presses that revealed no new row, so stop", it fired after two
+presses *inside* a three-row window and returned three models of five — from exactly the
+state a freshly opened picker is in when the current model is row 1. A press that does not
+move the cursor is the end of a list that does not wrap; nothing inside a window imitates
+that. It was found by driving the real menu from a browser, because every run driven from
+the CLI had happened to start on a row where the first press scrolled the window.
+
+## Effort by hand
+
+Moved here from `CLAUDE.md` on 2026-12-03 to keep that file small, unchanged apart from link paths. Where it says "the Traps above" or "the trap below", it means the Traps index in [`CLAUDE.md`](../../CLAUDE.md).
+
+**Effort's Enter is a global write, and `s` is not — MEASURED on v2.1.296.** `/effort`
+now offers `←/→ to adjust · Enter to confirm · s for this session only`. Its Enter writes
+`modelSettings.<current model>.effortLevel` into `~/.claude/settings.json` (*"saved as
+your default for new sessions"*), while `s`, `Tab` (the Ultracode toggle) and the arrows
+write nothing, each checked against a hash of the file. So the panel commits with `s`.
+Up to v2.1.232 there was no `s` and Enter wrote the top-level `effortLevel`, and an old
+binary can still be running in a session, so `commitKey` falls back to Enter only where
+the screen offers no `s`, and the menu says which before you pick. The effort row inside
+`/model` wrote globally even on `s` when last measured, so do not route effort through
+it. **Back `~/.claude/settings.json` up before pressing anything in `/effort` by hand.**
+[pane-parsers#the-effort-slider](pane-parsers.md#the-effort-slider)

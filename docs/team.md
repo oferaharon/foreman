@@ -701,3 +701,185 @@ Things the team was designed *not* to do, listed so nobody has to re-argue them:
 - **No file dropped into your repo.** A role is launch flags, never files in the folder: no
   repo gets a new file and no `CLAUDE.md` gets edited for a session to take part, because a
   role declared in the folder is a role handed to every *ordinary* session opened there.
+
+## The rules, in full
+
+Moved here from `CLAUDE.md` on 2026-12-03 to keep that file small, unchanged apart from link paths. Where it says "the Traps above" or "the trap below", it means the Traps index in [`CLAUDE.md`](../CLAUDE.md).
+
+The panel also runs **team leads**: a Claude Code session you talk to, which dispatches
+**workers** — other sessions, each in its own git worktree — and brings you only the
+decisions that need you. Tick **Team lead** in `+ new` and the folder gets one.
+this file describes what a team does and what it deliberately does not. What holds it
+together is here: the rules in this section, the Traps below, and the team modules' own
+tests, listed under *The substrate* above. Read them before changing any of it.
+
+A role is **launch flags, never files in the repo** — `--append-system-prompt-file` for
+the brief (`lead-brief.js` / `worker-brief.js`), `--mcp-config` + `--strict-mcp-config`
+for the tools (`mcp/foreman.js`, one hand-rolled stdio server serving two roles — plus, for a
+lead and a **build** worker, whichever of the repo's own `.mcp.json` servers the team's
+`projectMcpServers` list names and the repo's own Claude Code settings approve, never a
+planner; `server/project-mcp.js`), and `--settings` for the permission stance. No repo gets a new file and no `CLAUDE.md` gets
+edited for a session to take part, which is deliberate: a role declared in the folder is
+a role handed to every *ordinary* session opened there. **Every role now carries a
+`--settings` file, including a standalone** (`session-settings.json`,
+`server/session-launch.js`) — the one thing in it is an allow rule for the panel's own
+`foreman` tools, spelled `mcp__foreman`, the bare whole-server form. See the classifier
+trap below for why. **And every role but a worker carries `--model <launchModel>`** — the
+panel's own launch model (`config.json`, a picker in the settings box, **Opus 5.5** by the
+maintainer's ruling of 2026-10-08), validated against `worker-models.js`; a worker's model
+is the lead's per-task call and is never doubled.
+
+State lives outside every repo, under `~/.foreman/` (resolved, not fixed — see the trap
+below): `teams/<repo-key>/` holds
+`team.json` (config + autonomy toggles), `room.jsonl` (the append-only team log) and
+`decisions.md` (the standing rulings for the repo, which survive the lead's `/clear`); `tasks.json`,
+`worktrees/`, `worker-settings/` and `worker-logs/` sit beside it.
+
+Who does what: `team.js` owns the disk layout — and, beside `leadSettings`, the
+**planner's** stance (`plannerStance`) and where a plan lands (`plansDir`/`planPath`);
+`tasks.js` the task records (including `kind`: `build` or `plan`), `worktree.js` the
+checkouts, `setup-detect.js` the worktree-prepare command (read off the repo's own files and
+shown read-only, on the rule that a control the user cannot answer correctly should not be
+a control — so nothing writes `setup` any more and a wrong command is a bug in detection), `dispatch.js` the worker's settings file, the one trust gate the panel ever
+answers, and `resolveWorkerModel` — the lead picks
+each worker's model per task, judged on size and complexity; omitted means the team's
+`defaultModel`, **Opus 5.5** since the maintainer's ruling of 2026-09-22, shown as a picker
+in the team panel; a departure from the default
+requires a reason and gets a `system` room line saying which and why, so a human can see
+when the lead called it wrong; an unknown id fails the dispatch, which is what keeps
+`model` from becoming a general launch-flags channel. The list itself is one rung lower, in
+`worker-models.js` — a leaf with no imports, holding `WORKER_MODELS`, `DEFAULT_WORKER_MODEL`
+and the names the picker draws, because `mcp/foreman.js` needs the same list for its
+`task_dispatch` description and cannot import `dispatch.js` without dragging `tmux.js` and
+the pane parsers into a stdio MCP child; `dispatch.js` re-exports all of it. `claude-opus-5`,
+`claude-sonnet-5` and `claude-fable-5` are **retired** (the maintainer's ruling of 2026-11-10):
+display-only on `DISPLAY_MODEL_NAMES`, so old task records still draw them, but not launchable
+and refused when *named* — and a **stored** one (a `team.json`'s `defaultModel`, `launchModel`
+in `config.json`) is read as its successor (`RETIRED_MODEL_SUCCESSORS`, `readStoredModel`:
+`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-fable-5-2`, `[1m]` kept), on read only — no
+file on disk is rewritten for it. **Effort is the same shape, and rarer** (`resolveWorkerEffort`, the
+maintainer's ruling of 2026-11-10): every worker, builder or planner, launches with
+`claude --effort <level>` at the team's `defaultEffort` — **`high`** unless set, which is
+also what every older `team.json` reads as, because before it every worker inherited the
+global xhigh — a picker beside the worker model; a departure needs an `effortReason` and gets
+its own `event: 'effort'` room line; an unknown level fails the dispatch. It is *not* the
+lead calculating effort per task, which was rejected on 2026-09-25. The levels and the
+default sit in `worker-models.js` beside the models, for the same import reason. MEASURED on
+v2.1.296: `--effort` is session-only (`settings.json` byte-identical) and the transcript
+records the level; an unknown value is only warned about and launches on the global default,
+which is why the panel validates; and Haiku 4.5 accepts the flag and records **no** effort,
+so `MODELS_WITHOUT_EFFORT` launches it without one, records `null`, and refuses an explicit
+level. `room.js` the log, `watch.js`
+transitions + stuck + loop + the nudge, `conflicts.js` the path-overlap scan, `gc.js` boot
+housekeeping, `deployed.js` whether a merged task is actually running on this Mac.
+
+**Five rules that do not bend**, each enforced somewhere rather than merely asked for:
+
+- **The lead never writes code.** Its `--settings` denies the checkout and allows only
+  its team dir. It reads, decides, dispatches, reviews, reports. No exception for
+  one-liners — dispatch a worker. It may publish a release (`Bash(gh release create:*)` is
+  a standing allow rule, unconditional unlike `leadMerges`, because a release can only
+  follow a version bump the maintainer already merged by hand) — it still cannot commit,
+  push, or merge without the maintainer's own word.
+- **Workers never launch with bypass.** `skipDangerousModePermissionPrompt` is set
+  globally, so a bypass worker would look entirely normal in the rail. The flag is not
+  reachable from the dispatch path at all.
+- **Destructive git stays denied** (`GIT_DENY` in `dispatch.js`) regardless of mode. A
+  worktree isolates *files*, not history — a force-push from inside one reaches the real
+  repository.
+- **Nothing merges on anything but an explicit per-PR word from a human — with one named
+  exception, which a human turns on themselves.** The lead performs the merge; the decision is
+  never inferred from green checks, timers or silence. **Three adjacent things, and
+  confusing them is how this rule gets undone:**
+  - `mergePRs` means **auto-merge** — the panel merging on a trigger, a timer, or checks
+    going green with nobody looking. Still refused at every endpoint, still deleted from
+    every patch, and this feature deliberately gave it no way in.
+  - `leadMerges` (off by default) is about **the prompt**, not the decision: it only adds
+    an allow rule for **that repo's own forge's** merge tool (`mergeRule` in `team.js`) so a
+    merge that was ordered doesn't stop on a harness prompt. What it costs differs by
+    forge and the panel's copy says which — on Gitea one tool both opens and merges PRs, so
+    a rule cannot tell those apart and the per-PR rule is then enforced by the lead's
+    discipline rather than by a prompt; under `gh` the rule is `Bash(gh pr merge:*)`, which
+    genuinely cannot open one; through a GitHub MCP server it adds **nothing**, because
+    that server's tool name has never been verified here, and an unverified tool name in an
+    allow rule is a rule that silently does nothing.
+  - `leadDecidesMerges` (off by default, issue #7) is **the decision**: with it on, the
+    lead may merge a worker's PR per PR, on its own judgment, having asked
+    `POST /api/team/tasks/:id/merge-check` first (`mergeVerdict`, `merge-check.js`; the
+    lead tool is `task_merge_check`). It is not `mergePRs` in another costume — there is no
+    trigger, no timer, and no deferred merge anywhere in it, the verdict is bound to one
+    head sha, and every call is a room line (`event: 'self-merge'`), refusals included.
+    The two toggles are independent: deciding without `leadMerges` means the lead decides
+    and then stops at a prompt.
+
+  **The wall and the discipline, and the split is the whole design.** The panel holds no
+  forge credential and makes no network call — a deliberate design rule, not an omission —
+  so only half of a merge's conditions can be enforced. **Wall** — computed from this disk,
+  unarguable: the toggle, an unparseable `humanReviewPaths`, a `push only`/`no remote`
+  forge, the task's shape, a head that is not the branch tip here, an unreadable branch, and
+  a changed file under `humanReviewPaths`. **Discipline** — the lead's own word, written
+  into the room and checkable by nothing here: `mergeable` and `checks` are validated
+  against an enum (which only rules out a word nobody meant), and `evidence`, `reason` and
+  `suiteQuote` are required to be *said* rather than to be true. The brief
+  (`selfMergeSection`, `lead-brief.js`) is where that discipline is actually specified,
+  which is why its forbidden-flag sentences are pinned by name in `test/brief.test.js`.
+  The close line then says whether a decision was recorded for the head that merged — a
+  visible non-event, never a second refusal, because refusing there would catch merges a
+  human ordered. The settings file **and the brief** are
+  written at lead launch (`leadSettings`, `leadBrief` in `index.js`), so a flip of either
+  toggle reaches the next lead, not a running one.
+- **Nothing kills a worker automatically.** Stuck, silent, looping — all of it surfaces;
+  none of it `/exit`s. That is a human's call, and `assertNotBlocked` is the backstop.
+
+**A lead asks before every dispatch, unless the team's `leadDispatches` switch is on** ("Lead
+starts workers without asking", off by default, `web/lead-dispatch.js`). It waives the asking
+alone: the work must serve something the human asked for, `task_start` keeps its own per-task
+yes, merges and plan approvals are untouched, and max workers is the limit. Read off
+`team.json` per call — `GET /api/team/dispatch`, which `team_status` relays — never baked into
+the brief, which is one wording for every team. The wall: an `unasked: true` dispatch is
+refused with nothing created while it is off, and is a room line (`event: 'unasked'`) while
+it is on. The discipline: the panel cannot see the conversation, so a lead that omits
+`unasked` is not caught. The panel still starts nothing itself.
+
+**A worker is one of two kinds.** `task_dispatch` with `kind: 'plan'` starts a **planner**:
+it researches the repo, writes one document to `<teamDir>/plans/<task>.md`, and reports.
+Everything mechanical about it is a worker — worktree, `agent/<label>` branch, room, task
+record, cap slot, the same two `foreman` tools — and two things are not: `plannerBrief` in
+`worker-brief.js`, and `plannerStance` in `team.js`, which denies its own worktree, the
+worktrees root, the real checkout and `git commit`/`git push`. Its branch ends with no
+commits and that is correct. The plan reaches the lead through `plan_read`, never through
+the room (a plan is a page; the room is a log a human scans), and **the lead never
+approves one** — a plan goes to a human, exactly like a merge. Note the honest limit
+of that stance: these are file-permission rules, and a shell redirect is a Bash call no path
+rule sees, so it raises the cost of drifting into implementation from nothing to
+deliberately routing around the panel. It is a wall, not a sandbox.
+
+The lead answers a worker's question through the panel's own guarded endpoint, never
+`send-keys` — and only behind a toggle, and only when it can cite grounds. And note the
+`/exit` guard's lesson applies here verbatim: **"blocked" is wider than one status**, a
+question box being `dialog` + `question` rather than `needs-decision`. The transition
+watcher relearned that the expensive way.
+
+**The team** has a `pending` task state — a task recorded with its brief and nothing else,
+the middle rung between an issue on a tracker and a dispatched worker: added via `task_add`,
+promoted only on a second, explicit yes via `task_start`. Every task row opens a read-only
+brief modal on click, showing a planner's plan alongside its brief where one exists and
+rendering both as markdown rather than raw text. The lead's own `room_read` returns a tail
+rather than the whole log, and `team_status` the same for closed tasks — open and pending
+ones in full, `done`/`failed`/`abandoned` as counts plus a 10-record recent list — so a
+long-running lead's context doesn't fill up on its own history either way. Every task also
+carries exactly one what-it-is tag — `bug`, `feature`, `research` or `chore`, spelled once in
+`web/task-tags.js` — set by the lead, changeable from the row, and authorizing nothing.
+
+**A known gap: there is no "refresh brief" control.** A brief change needs a panel restart
+*and* a lead relaunch to take effect. `plannerBrief` reaches a planner at its next dispatch,
+so a restart is enough there; the lead's own brief only ever reaches the *next* lead. **The
+standalone brief is in the same gap** — `server/session-launch.js` rewrites
+`session-brief.md` and `session-mcp.json` at boot and before every launch, so a change to
+either needs the restart *and* a relaunch of each session, and a session already running has
+neither the rooms instruction nor the `foreman` tool server. `relaunch all…` is the control
+that exists; a refresh is the one that does not. The **briefs modal** (`briefs` in the rail
+head, `GET /api/briefs` → `server/briefs.js`) is where you read one, and it is read-only for
+exactly this reason: it shows the brief the *next* lead, worker, planner or standalone
+session would be launched with, which is not necessarily the one a running session is on,
+and its own note says so. A refresh button there would reach nothing that is running.

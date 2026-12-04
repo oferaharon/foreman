@@ -100,6 +100,8 @@ the store emits `reset {bot, cid}`, and `BotSubs` stops the old tailer and re-se
 `bot` frame to every slot showing that conversation. Pinned by `test/bot-subs.test.js` ("a
 reset re-sends the whole frame from the new copy, and the old tailer appends nothing").
 
+*Guards:* `server/bot-subs.js` · `server/transcript.js` (`Tailer`).
+
 ## Every prompt in a bot is a user record and none of it is you
 
 **Every prompt in a bot's transcript is a `type: 'user'` record and none of it is you.**
@@ -109,6 +111,8 @@ Cron text, a chat message the bot wrapped, an SDK `query()` — all `type: 'user
 at full strength: drawn as the maintainer's own bubble, a bot's prompt would read as
 something the maintainer typed. The bot pane passes `renderMessage` one options argument and
 a `user` message is labelled **prompt**. Pinned by `test/bots-band.test.js`.
+
+*Guards:* `web/app.js` (`renderMessage`, the bot pane).
 
 ## Assistant markdown is raw HTML in a session
 
@@ -120,6 +124,8 @@ drops the anchor from any link that is not `http(s)`, `mailto`, a fragment or a 
 path, leaving the text. Dev sessions have the same raw-HTML property today; that is out of
 this feature's scope and recorded only. Pinned by `test/bots-band.test.js`.
 
+*Guards:* `web/app.js` (`buildMessage`, `briefHtml`).
+
 ## Images and subagent chips build per-session URLs
 
 **Images and subagent chips build per-session URLs.** `imageStrip` and the agent chip
@@ -128,6 +134,8 @@ address `/api/sessions/:id/…`, which answers `404` for a bot's conversation id
 builder for `/api/bots/:bot/conversations/:cid/…` instead, and the agent route takes the
 bare agent id. Large tool outputs Claude Code moved into a `tool-results/` file are not
 shipped in phase 1; the transcript's own preview shows.
+
+*Guards:* `web/app.js` (`imageStrip`, the agent chip).
 
 ## A bot is main content, and routing asks holdsMain
 
@@ -145,6 +153,8 @@ the other slot. Demonstrated on a scratch panel (bot ⇄ session ⇄ bot, split 
 either slot, reload, a panel restart re-subscribing the bot, and a room opened beside a lone
 bot); pinned by `test/bots-band.test.js`, `test/shared-room-pane.test.js` and
 `test/rooms-pane.test.js`.
+
+*Guards:* `web/app.js` (`holdsMain`, `sessionPane`, `openBotPane`, `roomTarget`, `openSharedRoom`).
 
 ## The rooms grip's ceiling is net of the bots band, and a fold is not a resize
 
@@ -171,6 +181,8 @@ has nothing to act on. And the head **does** move: the rail's column is packed f
 bottom, so folding drops the head from 422.8px to 590.8px onto the rooms band's top rule; a
 second click at the same spot lands in the session list. The rooms band is the half that
 stays put.
+
+*Guards:* `web/app.js` (`followBotsHeight`, `roomsBand`) · `web/bots-band.js` (`botsBandShape`).
 
 ## A second WebSocketServer breaks the first
 
@@ -201,6 +213,8 @@ user often mirrors the host's uid, which is unlikely to be a container's. `--che
 unreadable files per root and says which user to run as. The reference container runs both
 Claude Code and the helper as the image's `node` user.
 
+*Guards:* `helper/foreman-helper.mjs` (`--check`).
+
 ## Records without a timestamp
 
 **Records without a `timestamp` are why "last active" reads the newest timestamped record,
@@ -209,6 +223,8 @@ never the last line and never a file's mtime.** `cost-state`, `last-prompt`, `ai
 `atis-latch`, `cost-state`, none of them timestamped; 2.1.263 ends `last-prompt`, likewise
 without one. Retention reads the same record clock, and arrival time is used only for a
 file with no timestamped record at all.
+
+*Guards:* `server/bots.js` (`lastTs`, `prune`).
 
 ## Finished needs a cost-state record
 
@@ -235,6 +251,8 @@ it skips that file, once, and says so. Pinned by `test/helper.test.js` and
 `test/bots-helper.test.js`; proven live by a deployment shipping two labelled roots that
 share one project name.
 
+*Guards:* `server/bots.js` (`append`) · `helper/foreman-helper.mjs`.
+
 ## A spelling that differs only in case
 
 **A root, project or agent spelling that differs from one already held only in case is
@@ -242,6 +260,8 @@ refused**, because the default macOS disk is case-insensitive and would append t
 into one copy — a corruption no `sha256` would catch until the copy was compared with
 either source. `#caseClash` refuses it the same way as a duplicate `cid`: `409`, no `size`.
 The bot id itself is lowercase-only for the same reason. Pinned by `test/bots.test.js`.
+
+*Guards:* `server/bots.js` (`#caseClash`, `BOT_ID_RE`).
 
 ## Concurrent appends to one conversation
 
@@ -256,6 +276,8 @@ interleaved transcript as a shipping bug.
 for a bot in `read.json` would be deleted two seconds later. Phase 1 keeps no unread state
 for bots at all (nothing about them asks for attention), and phase 2 must not borrow that
 store for one.
+
+*Guards:* `server/read-state.js` · `server/sessions.js`.
 
 ## Stores drop what they do not know
 
@@ -277,12 +299,16 @@ state dir and in every `backup-state` archive (which names `bots.json` and `bots
 `KNOWN_STATE_ITEMS`). Disk use is shown per bot in the settings list; compression was
 deferred until there are real numbers.
 
+*Guards:* `server/bots.js` · `scripts/backup-state.sh` (`KNOWN_STATE_ITEMS`).
+
 ## Liveness has no event
 
 **Liveness has no event.** A helper that dies sends nothing, so nothing would ever tell the
 band. The store runs its own unref'd 15 s timer, flips `helper.online` false 90 s after the
 last hello, and emits `change` — or the band would show a dead helper as fine forever.
 Pinned by `test/bots.test.js`.
+
+*Guards:* `server/bots.js` (`tick`, `LIVENESS_TICK_MS`).
 
 ## A restarted helper waits out the instance window
 
@@ -298,6 +324,8 @@ and the same helper reconnects on its next backoff step (5 s after the panel was
 the bench). Accepted when the
 store was built, since it only delays; a goodbye on shutdown would remove it and is not in
 protocol v1.
+
+*Guards:* `server/bots.js` (`hello`, `HELLO_WINDOW_MS`).
 
 ## A panel that stands down must not prune
 
@@ -320,6 +348,8 @@ revoked token still verifies against the registry in memory, so it would keep be
 until the next restart. `botAuth` re-reads on both, each at most once every 2 s (by mtime,
 size and inode). Pinned by `test/bots-ingest.test.js`.
 
+*Guards:* `server/index.js` (`botAuth`, `reloadBots`).
+
 ## Register against the panel's own state dir
 
 **`bots add` writes the registry of the state dir *its own* environment resolves.** It
@@ -330,6 +360,8 @@ the settings list (the panel records refusals only for bots it knows). The `FORE
 port it prints is the CLI's own `FOREMAN_PORT` the same way. By construction, not measured.
 It prints a real `host.docker.internal` address rather than a `<placeholder>` because the
 output is meant to be loaded as an env file, and a shell reads `<` as a redirect.
+
+*Guards:* `bin/foreman-panel.js` (`bots`) · `server/config.js` (`resolveStateDir`).
 
 ## Retention prunes the copy, not the source
 
@@ -345,6 +377,8 @@ restarts nor fails never refetches the manifest, so in between the copy stays go
 Harmless while a deployment's own cleanup (Claude Code's default is about 30 days) deletes
 sources well inside the panel's 90; with `cleanupPeriodDays` above 90, old conversations
 flicker. `docs/bots.md` says so beside the contract's "any `cleanupPeriodDays` is fine".
+
+*Guards:* `server/bots.js` (`prune`) · `helper/foreman-helper.mjs` (`fetchManifest`).
 
 ## A rebase cannot be pushed from a worker
 

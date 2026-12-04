@@ -199,19 +199,27 @@ and the tailer checks it still owns it afterwards; the second subscribe is harml
 supersedes. Proving it took a websocket that double-subscribes one slot and single-subscribes
 another as a control, against a live session — the panel cannot show you this from inside.
 
+*Guards:* `server/index.js` (`subscribe`) · `web/app.js` (`ws.onopen`, `appendMessages`).
+
 ## A subscription is keyed by socket and slot
 
 **A subscription is keyed by socket *and slot*.** `subs` is `ws -> Map(slot -> sub)`, and
 every `transcript` / `messages` / `earlier` / `rebound` frame carries its slot. A frame
 without one means slot `a`, which is how the panel behaved before there were two.
 
+*Guards:* `server/index.js` (`subscribe`) · `web/app.js`.
+
 ## tmux pane ids in URLs
 
 **tmux pane ids contain `%`.** `pane:%19` in a URL path is read as a percent-escape.
 Synthetic session ids use `pane-19`.
+
+*Guards:* `server/sessions.js` (the synthetic id) · `web/app.js`.
 
 ## probe samples head and tail
 
 **`probe` only samples head and tail.** A burst of tool calls pushes earlier replies out
 of the window, so unread is *accumulated* across polls rather than recomputed. Don't
 "simplify" that back.
+
+*Guards:* `server/transcript.js` (`probe`) · `server/sessions.js`.
