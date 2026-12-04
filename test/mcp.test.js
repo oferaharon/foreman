@@ -172,6 +172,11 @@ const stubState = {
   // arrives after its own follow-up message has been typed has stopped nothing.
   paneCalls: [],
   sendQueued: false,
+  // A panel from before `/key` took `text`: it answers `{ok}` and nothing else, and the
+  // tool must fall back to `/send` rather than drop the message.
+  oldKey: false,
+  queueItems: [],
+  queueFrozen: null,
   // A panel from before tags: it reads only the fields it knows, so its answer carries no
   // `tags` even though the request did (T6).
   staleTags: false,
@@ -308,7 +313,41 @@ test.before(async () => {
         res.end(JSON.stringify({ ok: true, entry: parsed }));
       } else if (req.url === '/api/sessions/sess-1/key' && req.method === 'POST') {
         stubState.paneCalls.push({ what: 'key', body: parsed });
-        res.end(JSON.stringify({ ok: true }));
+        if (stubState.oldKey) {
+          res.end(JSON.stringify({ ok: true }));
+        } else {
+          const text = Boolean(parsed.text);
+          res.end(JSON.stringify({
+            ok: true, frozen: Boolean(stubState.queueFrozen), waiting: stubState.queueItems.length,
+            delivered: text ? !stubState.sendQueued : null, queued: text ? stubState.sendQueued : null,
+          }));
+        }
+      } else if (req.url === '/api/sessions/sess-1/queue' && req.method === 'GET') {
+        stubState.paneCalls.push({ what: 'queue-list' });
+        res.end(JSON.stringify({ queued: stubState.queueItems, frozen: stubState.queueFrozen }));
+      } else if (req.url === '/api/sessions/sess-1/queue/release' && req.method === 'POST') {
+        stubState.paneCalls.push({ what: 'queue-release' });
+        const released = Boolean(stubState.queueFrozen);
+        stubState.queueFrozen = null;
+        res.end(JSON.stringify({ ok: true, released, queued: stubState.queueItems, frozen: null }));
+      } else if (req.url === '/api/sessions/sess-1/queue' && req.method === 'DELETE') {
+        stubState.paneCalls.push({ what: 'queue-clear' });
+        const dropped = stubState.queueItems.length;
+        stubState.queueItems = [];
+        stubState.queueFrozen = null;
+        res.end(JSON.stringify({ ok: true, dropped, queued: [], frozen: null }));
+      } else if (req.url.startsWith('/api/sessions/sess-1/queue/') && req.method === 'DELETE') {
+        const item = decodeURIComponent(req.url.split('/').pop());
+        stubState.paneCalls.push({ what: 'queue-delete', item });
+        const at = stubState.queueItems.findIndex((i) => i.id === item);
+        if (at < 0) {
+          res.statusCode = 404;
+          res.end(JSON.stringify({ error: 'That message is no longer queued — it may have just gone.' }));
+        } else {
+          stubState.queueItems.splice(at, 1);
+          if (!stubState.queueItems.length) stubState.queueFrozen = null;
+          res.end(JSON.stringify({ ok: true, queued: stubState.queueItems, frozen: stubState.queueFrozen }));
+        }
       } else if (req.url === '/api/sessions/sess-1/send' && req.method === 'POST') {
         stubState.paneCalls.push({ what: 'send', body: parsed });
         res.end(JSON.stringify({ ok: true, queued: stubState.sendQueued }));
@@ -443,7 +482,7 @@ test('the lead surface: dispatch, status, read, send, close, the room, and the g
       'plan_read', 'room_post', 'room_read', 'task_add', 'task_close', 'task_dispatch',
       'task_merge_check', 'task_set_pr', 'task_set_tags', 'task_start', 'team_status',
       'worker_answer_permission', 'worker_answer_question', 'worker_approve_plan',
-      'worker_interrupt', 'worker_read', 'worker_send',
+      'worker_interrupt', 'worker_queue', 'worker_read', 'worker_send',
     ],
   );
 });
@@ -606,7 +645,7 @@ test('room_read with an explicit since:0 is a real cursor, not "no cursor"', asy
  * these pin the order rather than merely pinning that both calls happened: a stop that
  * lands after its own follow-up has stopped nothing.
  */
-test('worker_interrupt presses Escape first, then delivers the message', async () => {
+test('worker_interrupt hands its message to the key press, so the panel keeps the order', async () => {
   stubState.paneCalls.length = 0;
   stubState.roomPosts.length = 0;
   stubState.sendQueued = false;
@@ -614,13 +653,11 @@ test('worker_interrupt presses Escape first, then delivers the message', async (
     jsonrpc: '2.0', id: 90, method: 'tools/call',
     params: { name: 'worker_interrupt', arguments: { id: 'one', text: 'stop — that scope was cancelled' } },
   });
-  assert.deepEqual(
-    stubState.paneCalls.map((c) => c.what),
-    ['key', 'send'],
-    'the key precedes the send, which is the whole difference from worker_send',
-  );
-  assert.deepEqual(stubState.paneCalls[0].body, { action: 'interrupt' }, 'the only action the endpoint takes');
-  assert.equal(stubState.paneCalls[1].body.text, 'stop — that scope was cancelled');
+  // One call, not a key and then a send: a separate `/send` lands behind whatever was
+  // already waiting, which is the bug this replaced. The panel freezes the pile, presses
+  // Escape, and puts this text ahead of it (`test/queue-flush.test.js` pins that order).
+  assert.deepEqual(stubState.paneCalls.map((c) => c.what), ['key'], 'no separate send');
+  assert.deepEqual(stubState.paneCalls[0].body, { action: 'interrupt', text: 'stop — that scope was cancelled' });
   const out = JSON.parse(res.result.content[0].text);
   assert.equal(out.interrupted, true);
   assert.equal(out.delivered, true);
@@ -640,18 +677,115 @@ test('every interrupt writes one machinery line to the room, stamped with its ow
   assert.match(post.text, /stop — that scope was cancelled/);
 });
 
-test('a queued follow-up is reported as queued rather than quietly called sent', async () => {
+test('a follow-up that had to wait is reported as first in line, and a frozen pile is named', async () => {
   stubState.paneCalls.length = 0;
   stubState.roomPosts.length = 0;
   stubState.sendQueued = true;
+  stubState.queueItems = [{ id: 'a', text: 'old one', at: Date.now() }, { id: 'b', text: 'old two', at: Date.now() }];
+  stubState.queueFrozen = { at: Date.now() };
   const res = await lead.rpc({
     jsonrpc: '2.0', id: 91, method: 'tools/call',
     params: { name: 'worker_interrupt', arguments: { id: 'one', text: 'hold there' } },
   });
   const out = JSON.parse(res.result.content[0].text);
   assert.equal(out.queued, true);
-  assert.match(stubState.roomPosts.find((p) => p.event === 'interrupt').text, /message queued/);
+  assert.equal(out.frozen, true);
+  assert.equal(out.waiting, 2);
+  const line = stubState.roomPosts.find((p) => p.event === 'interrupt').text;
+  assert.match(line, /first in line/);
+  assert.match(line, /2 messages waiting, frozen until released/);
   stubState.sendQueued = false;
+  stubState.queueItems = [];
+  stubState.queueFrozen = null;
+});
+
+test('against a panel whose /key ignores text, the message still goes — by /send', async () => {
+  stubState.paneCalls.length = 0;
+  stubState.oldKey = true;
+  try {
+    const res = await lead.rpc({
+      jsonrpc: '2.0', id: 95, method: 'tools/call',
+      params: { name: 'worker_interrupt', arguments: { id: 'one', text: 'still reaches it' } },
+    });
+    assert.deepEqual(stubState.paneCalls.map((c) => c.what), ['key', 'send']);
+    assert.equal(stubState.paneCalls[1].body.text, 'still reaches it');
+    assert.equal(JSON.parse(res.result.content[0].text).delivered, true);
+  } finally {
+    stubState.oldKey = false;
+  }
+});
+
+/*
+ * `worker_queue` — a lead seeing what it already stacked on a worker, and changing it.
+ * Listing writes nothing to the room; every change does, the way an interrupt does.
+ */
+test('worker_queue lists what is waiting: id, age, a capped preview, and the frozen flag', async () => {
+  stubState.paneCalls.length = 0;
+  stubState.roomPosts.length = 0;
+  stubState.queueItems = [
+    { id: 'q1', text: `x${'y'.repeat(300)}`, at: Date.now() - 65_000 },
+    { id: 'q2', text: 'short\nand two lines', at: Date.now() },
+  ];
+  stubState.queueFrozen = { at: Date.now() };
+  const res = await lead.rpc({
+    jsonrpc: '2.0', id: 96, method: 'tools/call',
+    params: { name: 'worker_queue', arguments: { id: 'one' } },
+  });
+  const out = JSON.parse(res.result.content[0].text);
+  assert.equal(out.frozen, true);
+  assert.equal(out.waiting, 2);
+  assert.equal(out.items[0].item, 'q1');
+  assert.equal(out.items[0].text.length, 120, 'first 120 characters, no more');
+  assert.ok(out.items[0].ageSec >= 64 && out.items[0].ageSec <= 70);
+  assert.equal(out.items[1].text, 'short and two lines', 'one line');
+  assert.equal(stubState.roomPosts.length, 0, 'reading is not an action');
+});
+
+test('worker_queue release, delete and clear each change the queue and say so in the room', async () => {
+  stubState.roomPosts.length = 0;
+  const call = async (args, id) =>
+    JSON.parse((await lead.rpc({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'worker_queue', arguments: { id: 'one', ...args } } })).result.content[0].text);
+
+  const del = await call({ action: 'delete', item: 'q2' }, 97);
+  assert.equal(del.waiting, 1);
+  assert.match(stubState.roomPosts.at(-1).text, /Deleted a waiting message for one: short and two lines/);
+
+  const rel = await call({ action: 'release' }, 98);
+  assert.equal(rel.released, true);
+  assert.equal(rel.frozen, false);
+  assert.match(stubState.roomPosts.at(-1).text, /Released one's queue — 1 message now delivered one per idle turn/);
+
+  stubState.queueFrozen = { at: Date.now() };
+  const clr = await call({ action: 'clear' }, 99);
+  assert.equal(clr.dropped, 1);
+  assert.equal(clr.waiting, 0);
+  assert.match(stubState.roomPosts.at(-1).text, /Cleared one's queue — 1 message dropped/);
+
+  assert.equal(stubState.roomPosts.length, 3, 'one line per change');
+  for (const p of stubState.roomPosts) {
+    assert.equal(p.event, 'queue');
+    assert.equal(p.kind, 'system');
+    assert.equal(p.to, 'one');
+  }
+});
+
+test('worker_queue delete without an item is refused before anything is touched', async () => {
+  stubState.paneCalls.length = 0;
+  const res = await lead.rpc({
+    jsonrpc: '2.0', id: 100, method: 'tools/call',
+    params: { name: 'worker_queue', arguments: { id: 'one', action: 'delete' } },
+  });
+  assert.ok(res.result?.isError || res.error, 'refused');
+  assert.equal(stubState.paneCalls.length, 0);
+});
+
+test('worker_queue is scoped to the lead\'s own repo, like every worker tool', async () => {
+  const res = await lead.rpc({
+    jsonrpc: '2.0', id: 101, method: 'tools/call',
+    params: { name: 'worker_queue', arguments: { id: 'c5' } },
+  });
+  assert.ok(res.result?.isError || res.error);
+  assert.match(res.result?.content?.[0]?.text || res.error?.message || '', /No such task: c5/);
 });
 
 test('an interrupt with no message stops the turn and types nothing', async () => {
