@@ -879,9 +879,10 @@ in front of the composer may and may not depend on. Evidence:
   marker covers later events; the floor does not, so it now sets `owed`, and `tick` pays it
   through `nudgeLead` once — marker check first, sleeper `hold` intact, no lead forgives it.
   [team-machinery#the-nudge-floor-dropped-events](docs/traps/team-machinery.md#the-nudge-floor-dropped-events)
-- `server/merge-queue.js` (`mergePaths`, `shaOf`) — **Cache a three-dot diff on both shas, not
-  the branch tip alone.** `base...branch` changes its answer when *main* moves even though the
-  branch tip did not, and main moves at every merge — this feature's whole subject.
+- `server/merge-queue.js` (`mergePaths`, `shaOf`) · `server/conflicts.js` (`unlandedPaths`) —
+  **Cache a three-dot diff on both shas, not the branch tip alone.** `base...branch` changes
+  its answer when *main* moves even though the branch tip did not, and main moves at every
+  merge — the conflict scanner keyed on the tip and flagged a merged branch's whole diff.
   [team-machinery#cache-a-three-dot-diff-on-both-shas](docs/traps/team-machinery.md#cache-a-three-dot-diff-on-both-shas)
 - `web/app.js` (`mergeSig`) — **A signature can be joined with what reads as an empty string
   and is not.** Three literal control bytes inside the quotes are valid JavaScript, throw
@@ -1140,6 +1141,11 @@ separate readers depend on. Evidence: [`docs/traps/git.md`](docs/traps/git.md).
   untracked directory to `dir/`.** `-uall` is the fix and it is not optional, because a
   mid-task worker's changes are mostly uncommitted — which makes that the half that matters.
   [git#porcelain-collapses-an-untracked-directory](docs/traps/git.md#porcelain-collapses-an-untracked-directory)
+- `server/conflicts.js` (`unlandedPaths`) — **A merge in progress stages everything
+  incoming, so a sibling merging the base in read as touching every file it brought.** The
+  dirty side keeps a path only where the worktree differs from the base; untracked kept by
+  name.
+  [git#a-merge-in-progress-stages-everything-incoming](docs/traps/git.md#a-merge-in-progress-stages-everything-incoming)
 - `server/conflicts.js` (`parsePorcelainZ`) · `server/merge-queue.js` · `server/deployed.js` ·
   `test/conflicts.test.js` — **`git diff` and `git status` quote paths differently, and the fix
   has its own trap inside it.** Both sides read `-z`, which silently changes the porcelain

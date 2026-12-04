@@ -63,3 +63,20 @@ makes a rename read as a delete of the old path plus an add of the new. The flag
 ever *add* the old name, so every one of the three widens what it warns about and never
 narrows it — the direction all three files already prefer. Each has a test built on real
 throwaway repos, and each was run against the old code first to see it fail.
+
+## A merge in progress stages everything incoming
+
+**Mid-merge, `git status --porcelain` lists every file arriving *from* the other side as
+staged, and nothing in the entry says it is not the worker's own work.** Measured in a
+throwaway repo — worker a merged into `main`, worker b running `git merge main` and stopping
+on a conflict in one shared file:
+
+    status --porcelain -uall    A  a1.txt / A  a2.txt / UU s.txt
+    diff --name-only main       b1.txt / s.txt            (run inside b's worktree)
+
+So a dirty side read straight off porcelain names a's whole merged change as b's, for as long
+as b is resolving — and with `--no-commit` or a long conflict that is minutes. The filter is
+`git diff --name-only --no-renames -z <base>` inside the worktree, which compares the working
+tree (staged and unstaged together) to the base commit: incoming-only files equal the base and
+drop out, b's own file and the genuinely contested one stay. Untracked files are invisible to
+that diff and are kept by name from the `??` entries. `server/conflicts.js` (`unlandedPaths`).

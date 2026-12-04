@@ -265,3 +265,130 @@ test('a committed rename collides with a sibling editing the old name', async ()
   assert.deepEqual(calls[0].tasks, ['rn-a', 'rn-b']);
   assert.deepEqual(calls[0].paths, ['web/moving.js'], 'named by the path they actually share');
 });
+
+/*
+ * A merged branch, and a sibling that merges the base in — the false flags this scanner
+ * used to post, five times in eight minutes in one team's room, every path in them
+ * already on the base. Its own repo, on `master` deliberately: the base is detected, not
+ * assumed, and the sandbox's `gamma` exists to catch the day something assumes `main`.
+ */
+
+async function landedRepo(name) {
+  const dir = path.join(process.env.FOREMAN_STATE_DIR, name);
+  fs.mkdirSync(dir);
+  const g = (args, cwd = dir) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+  g(['init', '-b', 'master']);
+  g(['config', 'user.email', 'test@test']);
+  g(['config', 'user.name', 'test']);
+  fs.writeFileSync(path.join(dir, 'README.md'), 'hello\n');
+  g(['add', '.']);
+  g(['commit', '-m', 'first']);
+  const tasks = new TaskStore(path.join(process.env.FOREMAN_STATE_DIR, `tasks-${name}.json`));
+  const calls = [];
+  const scanner = createConflictScanner({
+    tasks,
+    readTeam: () => ({ toggles: { flagConflicts: true } }),
+    postConflict: (_r, info) => calls.push(info),
+  });
+  async function worker(label) {
+    const wt = await createWorktree({ repo: dir, label });
+    assert.equal(wt.base, 'master', 'the base is the repo’s own default, not an assumed main');
+    tasks.create({ id: label, repo: dir, branch: wt.branch, worktree: wt.dir, base: wt.base });
+    tasks.update(label, { state: 'working' });
+    return wt;
+  }
+  const commit = (wt, files, msg) => {
+    for (const [f, body] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(wt.dir, f)), { recursive: true });
+      fs.writeFileSync(path.join(wt.dir, f), body);
+    }
+    g(['add', '-A'], wt.dir);
+    g(['commit', '-m', msg], wt.dir);
+  };
+  return { dir, g, tasks, calls, scanner, worker, commit };
+}
+
+test('a merged branch and a sibling merging the base in raise no conflict', async () => {
+  const { dir, g, tasks, calls, scanner, worker, commit } = await landedRepo('landed');
+  const a = await worker('la');
+  const b = await worker('lb');
+  commit(a, { 'src/one.js': 'a\n', 'src/two.js': 'a\n', 'src/three.js': 'a\n' }, 'a work');
+  commit(b, { 'src/own.js': 'b\n' }, 'b work');
+
+  // A scan before anything lands: no overlap, and a's diff is now in the cache — keyed,
+  // before this fix, on a's tip alone, which never moves again once a is merged.
+  await scanner.scan({ now: 1 });
+  assert.equal(calls.length, 0);
+
+  // a is merged into master; its task stays open, in review, watching a deploy.
+  g(['merge', '--no-ff', '-m', 'merge a', a.branch], dir);
+  tasks.update('la', { state: 'review' });
+
+  // b brings master in — a merge commit, not a rebase, because a worker cannot push one.
+  // Mid-merge first: every file arriving from master is staged in b's worktree.
+  g(['merge', '--no-commit', '--no-ff', 'master'], b.dir);
+  const staged = parsePorcelainZ(g(['status', '--porcelain', '-uall', '-z'], b.dir));
+  assert.ok(staged.has('src/one.js'), 'the shape the dirty side used to read as b’s own work');
+  await scanner.scan({ now: 2 });
+  assert.deepEqual(calls, [], 'mid-merge: a’s merged files are not b’s');
+
+  g(['commit', '--no-edit'], b.dir);
+  await scanner.scan({ now: 3 });
+  assert.deepEqual(calls, [], 'after the merge commit: still nothing');
+
+  // A third worker flagged against b the same way, in the incident — and genuine work
+  // still shows: b and c editing one file that is not on master is one conflict.
+  const c = await worker('lc');
+  commit(c, { 'src/own.js': 'c\n' }, 'c work');
+  await scanner.scan({ now: 4 });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].tasks, ['lb', 'lc']);
+  assert.deepEqual(calls[0].paths, ['src/own.js'], 'named by the unmerged path alone');
+});
+
+test('a squash-merged branch is on the base by content, not ancestry', async () => {
+  const { dir, g, tasks, calls, scanner, worker, commit } = await landedRepo('squashed');
+  const a = await worker('sa');
+  const b = await worker('sb');
+  commit(a, { 'lib/x.js': 'a\n', 'lib/y.js': 'a\n' }, 'a work');
+  g(['merge', '--squash', a.branch], dir);
+  g(['commit', '-m', 'squash a'], dir);
+  tasks.update('sa', { state: 'review' });
+  // Squashed, a's tip is not an ancestor of master, so `mergedInto` says no and a's
+  // three-dot diff still names both files. What drops them is that master now holds them
+  // byte for byte.
+  g(['merge', '--no-edit', 'master'], b.dir);
+  await scanner.scan({ now: 1 });
+  assert.deepEqual(calls, [], 'a’s squashed files match master, so a has nothing left');
+  fs.writeFileSync(path.join(b.dir, 'lib', 'y.js'), 'b edits it\n');
+  await scanner.scan({ now: 2 });
+  assert.deepEqual(calls, [], 'b alone has an unlanded y.js; a’s copy is master’s');
+});
+
+test('a pair posts once, again only for a new path, never on a shrink or a recompute', async () => {
+  const { calls, scanner, worker, commit } = await landedRepo('dedup');
+  const a = await worker('da');
+  const b = await worker('db');
+  commit(a, { 'f.js': 'a\n', 'g.js': 'a\n' }, 'a work');
+  fs.writeFileSync(path.join(b.dir, 'f.js'), 'b\n');
+
+  await scanner.scan({ now: 1 });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].paths, ['f.js']);
+  await scanner.scan({ now: 2 });
+  assert.equal(calls.length, 1, 'the same set, recomputed, is not news');
+
+  fs.writeFileSync(path.join(b.dir, 'g.js'), 'b\n');
+  await scanner.scan({ now: 3 });
+  assert.equal(calls.length, 2, 'a new unmerged path joins: one more post');
+  assert.deepEqual(calls[1].paths, ['f.js', 'g.js']);
+
+  // Shrunk to a set never posted on its own — the old key (pair + exact overlap) read
+  // `g.js` alone as a new set and posted it again.
+  fs.rmSync(path.join(b.dir, 'f.js'));
+  await scanner.scan({ now: 4 });
+  assert.equal(calls.length, 2, 'a shrink is not news');
+  fs.writeFileSync(path.join(b.dir, 'f.js'), 'b again\n');
+  await scanner.scan({ now: 5 });
+  assert.equal(calls.length, 2, 'nor is a path coming back that was already named');
+});
