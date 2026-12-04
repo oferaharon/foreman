@@ -147,6 +147,7 @@ import { orderWorkers } from './worker-order.js';
 // fact beside the state chips, never one of them — it has its own class and its colour
 // comes in as `--tag`, so no `.team-chip` rule can reach it. See `renderTasks`.
 import { whatTag } from './task-tags.js';
+import { LEAD_DISPATCHES } from './lead-dispatch.js';
 import { tagChip, tagMenu } from './task-tag-chip.js';
 // Where a dragged pinned row lands, and which block the pointer is over — the two rules in
 // the pinned group's drag that render perfectly while wrong (`pinGrip`, `renderRail`).
@@ -12538,9 +12539,17 @@ function createPane(slot, host) {
     ['answerPermissionPrompts', 'Answer permission prompts', 'A machine pressing yes on permission boxes. Off is the norm.'],
     ['approvePlans', 'Approve plans', 'Plan boxes can clear context and bypass permissions. Off is the norm.'],
     ['flagConflicts', 'Flag worker conflicts', 'Post to the room when two workers touch the same files.'],
-    // The fourth element is a note drawn under the row, always visible — this one
-    // carries a trust consequence and a takes-effect-later gotcha, and neither may
-    // hide in a tooltip.
+    // The fourth element is a note drawn under the row, always visible: what it hands over
+    // and when it takes effect may not hide in a tooltip. Nothing here depends on the forge,
+    // and unlike the merge rows below it is read live, per dispatch.
+    [
+      LEAD_DISPATCHES,
+      'Lead starts workers without asking',
+      'Off: the lead asks you before every worker. On: it starts as many as the work needs, up to max workers, and tells you what it started. A worker it says it started without asking is a line in the room, with the reason. Merges, plan approvals and pending tasks still come to you.',
+      'On, it starts as many as the work needs, up to max workers. Merges, plan approvals and pending tasks still come to you. A lead already running needs one relaunch to learn about this switch; after that, on and off take effect straight away.',
+    ],
+    // This one's note carries a trust consequence and a takes-effect-later gotcha, for the
+    // same reason.
     // `leadMerges`'s copy is a *function of the detected forge*, because what the toggle
     // actually does differs by forge and the old wording asserted Gitea's version of it as
     // if it were general. On Gitea one tool both opens and merges, so a rule cannot tell

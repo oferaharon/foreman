@@ -163,6 +163,8 @@ const stubState = {
   roomPosts: [],
   questionAnswers: [],
   dispatches: [],
+  capacity: { leadDispatches: false, maxWorkers: 3, activeWorkers: 1 },
+  capacityReads: [],
   added: [],
   groupPosts: [],
   groupReads: [],
@@ -291,6 +293,14 @@ test.before(async () => {
         );
       } else if (req.url.startsWith('/api/sessions/sess-1/tail')) {
         res.end(JSON.stringify({ messages: [{ role: 'assistant', text: 'tail!' }], truncated: false }));
+      } else if (req.url.startsWith('/api/team/dispatch?') && req.method === 'GET') {
+        if (!stubState.capacity) {
+          res.statusCode = 404; // a panel from before the route
+          res.end(JSON.stringify({ error: 'no such route' }));
+        } else {
+          stubState.capacityReads.push(new URL(req.url, 'http://x').searchParams.get('folder'));
+          res.end(JSON.stringify(stubState.capacity));
+        }
       } else if (req.url.startsWith('/api/team/config')) {
         res.end(JSON.stringify({ repo: REPO, toggles: stubState.toggles }));
       } else if (req.url === '/api/team/room' && req.method === 'POST') {
@@ -722,6 +732,61 @@ test('effort and its reason ride both recording tools through to the panel', asy
   // Omitted means absent, so the endpoint owns the default — as for the model.
   await call(lead, 99, 'task_dispatch', { label: 'effortless', body: 'b', what: BUG });
   assert.equal(stubState.dispatches.at(-1).effort, undefined);
+});
+
+test('team_status carries the dispatch switch and the cap, read at each call', async () => {
+  const first = out(await call(lead, 400, 'team_status'));
+  assert.equal(first.leadDispatches, false);
+  assert.equal(first.maxWorkers, 3);
+  assert.equal(first.activeWorkers, 1);
+  assert.equal(stubState.capacityReads.at(-1), REPO, 'asked about its own repo');
+
+  // Flipped between two calls of one running child: no relaunch, no cache.
+  stubState.capacity = { leadDispatches: true, maxWorkers: 5, activeWorkers: 2 };
+  const second = out(await call(lead, 401, 'team_status'));
+  assert.deepEqual(
+    [second.leadDispatches, second.maxWorkers, second.activeWorkers],
+    [true, 5, 2],
+  );
+
+  // A panel from before the route costs the answer, not the status — and null is not true.
+  stubState.capacity = null;
+  const blind = out(await call(lead, 402, 'team_status'));
+  assert.deepEqual([blind.leadDispatches, blind.maxWorkers, blind.activeWorkers], [null, null, null]);
+  assert.ok(blind.tasks.length, 'the tasks still came');
+  stubState.capacity = { leadDispatches: false, maxWorkers: 3, activeWorkers: 1 };
+});
+
+test('task_dispatch offers `unasked` and its reason, and neither is required', async () => {
+  const { tools } = (await lead.rpc({ jsonrpc: '2.0', id: 403, method: 'tools/list' })).result;
+  const dispatch = tools.find((t) => t.name === 'task_dispatch');
+  assert.equal(dispatch.inputSchema.properties.unasked.type, 'boolean');
+  assert.equal(dispatch.inputSchema.properties.unaskedReason.type, 'string');
+  assert.match(dispatch.inputSchema.properties.unaskedReason.description, /Required with unasked: true/);
+  assert.deepEqual(dispatch.inputSchema.required, ['label', 'body', 'what']);
+  assert.doesNotMatch(dispatch.description, /never dispatch unconfirmed work/);
+  assert.match(dispatch.description, /has confirmed the task in conversation, unless this team's `leadDispatches` switch is on/);
+  assert.match(dispatch.description, /it never starts a pending task, approves a plan or merges anything/);
+
+  // Recording keeps its requirement, and starting a pending task keeps its own yes.
+  const add = tools.find((t) => t.name === 'task_add');
+  assert.match(add.description, /Only after the human has confirmed the task in conversation/);
+  assert.match(add.description, /`leadDispatches` switch does not cover recording/);
+  const start = tools.find((t) => t.name === 'task_start');
+  assert.deepEqual(start.inputSchema.required, ['id', 'confirmation']);
+  for (const tool of [add, start]) assert.equal(tool.inputSchema.properties.unasked, undefined, tool.name);
+});
+
+test('`unasked` rides through as given, and omitted it is not in the request at all', async () => {
+  await call(lead, 404, 'task_dispatch', {
+    label: 'went-ahead', body: 'b', what: BUG, unasked: true, unaskedReason: 'the crash they reported',
+  });
+  assert.equal(stubState.dispatches.at(-1).unasked, true);
+  assert.equal(stubState.dispatches.at(-1).unaskedReason, 'the crash they reported');
+
+  await call(lead, 405, 'task_dispatch', { label: 'said-yes', body: 'b', what: BUG });
+  const keys = Object.keys(stubState.dispatches.at(-1)).sort();
+  assert.deepEqual(keys, ['body', 'folder', 'label', 'source', 'tags'], 'byte for byte what it always sent');
 });
 
 test('worker_read resolves a task id to its session', async () => {

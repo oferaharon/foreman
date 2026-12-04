@@ -15,6 +15,7 @@ import { WORKER_MODELS, WORKER_EFFORTS, MODELS_WITHOUT_EFFORT } from '../server/
 // `../web/` here, and it is safe for the reason `worker-models.js` is: the leaf imports
 // nothing, so nothing else rides into a stdio child with it.
 import { TAG_MEANINGS, WHAT_TAGS, readTags } from '../web/task-tags.js';
+import { LEAD_DISPATCHES } from '../web/lead-dispatch.js';
 
 /**
  * The team's hands — a stdio MCP server over the panel's HTTP API, serving three very
@@ -591,10 +592,16 @@ const LEAD_TOOLS = [
   {
     name: 'team_status',
     description:
-      'The team at a glance: `tasks` is every OPEN task on this repo (queued, dispatched, working, review) plus every PENDING one — ones recorded with task_add that have no worker, no branch and no session — each with its stored state and, when the worker is alive, its live status, model, and whether it is waiting on a human. Each carries `brief`, a short preview of its recorded body, not the whole thing, and `tags`, the one word saying what the task is (`[]` on a task recorded before tags). PENDING tasks are why this, not your own memory, is where the backlog lives; it survives your /clear and your memory does not. Closed tasks (done, failed, abandoned) are NOT listed here in full — `closed` gives you `{total, done, failed, abandoned, recent}`, `recent` being the last 10 by update time as `{id, tags, state, pr, updatedAt}` and nothing more. A closed task\'s full record — brief, selfMerge, changed paths — lives in the panel\'s own `tasks.json` (or `GET /api/team/tasks`), not here: a team with years of merged history would otherwise hand you its whole shut record on every call. Call this before reporting status or deciding anything.',
+      `The team at a glance: \`tasks\` is every OPEN task on this repo (queued, dispatched, working, review) plus every PENDING one — ones recorded with task_add that have no worker, no branch and no session — each with its stored state and, when the worker is alive, its live status, model, and whether it is waiting on a human. Each carries \`brief\`, a short preview of its recorded body, not the whole thing, and \`tags\`, the one word saying what the task is (\`[]\` on a task recorded before tags). PENDING tasks are why this, not your own memory, is where the backlog lives; it survives your /clear and your memory does not. Closed tasks (done, failed, abandoned) are NOT listed here in full — \`closed\` gives you \`{total, done, failed, abandoned, recent}\`, \`recent\` being the last 10 by update time as \`{id, tags, state, pr, updatedAt}\` and nothing more. A closed task's full record — brief, selfMerge, changed paths — lives in the panel's own \`tasks.json\` (or \`GET /api/team/tasks\`), not here: a team with years of merged history would otherwise hand you its whole shut record on every call. Call this before reporting status or deciding anything. Read live on every call: \`${LEAD_DISPATCHES}\`, whether this team lets you start workers without asking ${HUMAN} first (true is on; anything else, null included, is off), and \`maxWorkers\` and \`activeWorkers\` — the difference is how many you can start now.`,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     handler: async () => {
-      const { tasks } = await api('GET', '/api/team/tasks');
+      // The switch and the cap come from their own route, read off `team.json` at the call.
+      // A panel too old to have it must not take the whole status down with it: `null` says
+      // the answer was not read, which the brief reads as off.
+      const [{ tasks }, capacity] = await Promise.all([
+        api('GET', '/api/team/tasks'),
+        REPO ? api('GET', `/api/team/dispatch?${repoQ()}`).catch(() => null) : null,
+      ]);
       const scoped = REPO ? tasks.filter((t) => t.repo === REPO) : tasks;
       const open = scoped.filter((t) => !CLOSED_STATES.includes(t.state));
       const closed = scoped.filter((t) => CLOSED_STATES.includes(t.state));
@@ -608,6 +615,9 @@ const LEAD_TOOLS = [
         .map(closedRecord);
       return {
         repo: REPO,
+        [LEAD_DISPATCHES]: capacity?.[LEAD_DISPATCHES] ?? null,
+        maxWorkers: capacity?.maxWorkers ?? null,
+        activeWorkers: capacity?.activeWorkers ?? null,
         tasks: open.map(summarizeTask),
         closed: { total: closed.length, ...counts, recent },
       };
@@ -616,7 +626,7 @@ const LEAD_TOOLS = [
   {
     name: 'task_dispatch',
     description:
-      `Create a worktree branched from main and start a worker session on it; the body becomes the worker's first message. Only after ${HUMAN} has confirmed the task in conversation — never dispatch unconfirmed work. Set kind "plan" to dispatch a PLANNER instead of a builder: it researches the repo and writes a plan document, and its permissions deny writing code at all. Use a planner for anything big or vague, or where ${HUMAN} would want to see the shape before code exists — then bring them the plan (plan_read) for approval before dispatching builders against it. The worker's model is your call, judged per task on its size and complexity: omit it for the team default, or name one of ${WORKER_MODELS.join(', ')} (a [1m] suffix selects the 1M-context variant). Naming a non-default model requires a modelReason — it is posted to the room, where ${HUMAN} judges the call. Note Haiku cannot run auto mode (measured): a Haiku worker prompts on everything, so it is almost never the right choice. ${EFFORT_SENTENCE} Name what the task is in \`what\` — required, one of four, and it stays on the task for its whole life.`,
+      `Create a worktree branched from main and start a worker session on it; the body becomes the worker's first message. Only after ${HUMAN} has confirmed the task in conversation, unless this team's \`${LEAD_DISPATCHES}\` switch is on — team_status says, live — in which case pass unasked: true with an unaskedReason for every dispatch ${HUMAN} did not confirm. With the switch off an unasked dispatch is refused and nothing is created: ask ${HUMAN}. The switch waives the asking only: the work must serve something ${HUMAN} asked for, and it never starts a pending task, approves a plan or merges anything. Set kind "plan" to dispatch a PLANNER instead of a builder: it researches the repo and writes a plan document, and its permissions deny writing code at all. Use a planner for anything big or vague, or where ${HUMAN} would want to see the shape before code exists — then bring them the plan (plan_read) for approval before dispatching builders against it. The worker's model is your call, judged per task on its size and complexity: omit it for the team default, or name one of ${WORKER_MODELS.join(', ')} (a [1m] suffix selects the 1M-context variant). Naming a non-default model requires a modelReason — it is posted to the room, where ${HUMAN} judges the call. Note Haiku cannot run auto mode (measured): a Haiku worker prompts on everything, so it is almost never the right choice. ${EFFORT_SENTENCE} Name what the task is in \`what\` — required, one of four, and it stays on the task for its whole life.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -632,6 +642,14 @@ const LEAD_TOOLS = [
         modelReason: { type: 'string', description: 'One line on why this task needs a non-default model. Required when model departs from the default.' },
         effort: EFFORT_PARAM,
         effortReason: EFFORT_REASON_PARAM,
+        unasked: {
+          type: 'boolean',
+          description: `true when ${HUMAN} did not confirm this dispatch. Refused unless the team's \`${LEAD_DISPATCHES}\` switch is on. Omit it on a dispatch ${HUMAN} said yes to.`,
+        },
+        unaskedReason: {
+          type: 'string',
+          description: `One line: what ${HUMAN} asked for that this worker serves. Required with unasked: true, and posted to the room.`,
+        },
       },
       required: ['label', 'body', 'what'],
       additionalProperties: false,
@@ -651,6 +669,10 @@ const LEAD_TOOLS = [
         modelReason: args.modelReason,
         effort: args.effort,
         effortReason: args.effortReason,
+        // Settled by the endpoint, never here: one decision point. Omitted, neither key is
+        // in the request at all.
+        unasked: args.unasked,
+        unaskedReason: args.unaskedReason,
         source: 'lead',
       });
       return withTagCheck(started, args.what);
@@ -659,7 +681,7 @@ const LEAD_TOOLS = [
   {
     name: 'task_add',
     description:
-      `Record a task WITHOUT starting anything: a task record with the brief on it, a label and a kind, and no session, no worktree, no branch and no cost. Only after ${HUMAN} has confirmed the task in conversation — the same discipline as task_dispatch, and you may batch several once they have said yes to them. What it is for: an idea worth keeping that is not worth starting right now, and an approved task that has nowhere to go because the worker cap is full. Write the body as if a worker were about to read it — the moment you discuss an idea is the moment you know most about it, and an hour later that context is gone. ADDING IS NOT STARTING. A pending task never becomes a worker on its own — not on a freed slot, not on a timer, and not on the yes that got it recorded. Starting one needs a fresh, per-task yes from ${HUMAN}, however short. The model is validated now and stored as you gave it; omit it and it resolves to the team default at the moment it actually starts, which is the right answer for an idea that may sit for a month. Effort is the same: validated now, stored as given, and omitted it is the team default when the task starts. Name what the task is in \`what\` — required, one of four; it is recorded now and carried through the start, and task_set_tags changes it. Returns the tidied id — that, not the label you typed, is the name to start it by later, with task_start.`,
+      `Record a task WITHOUT starting anything: a task record with the brief on it, a label and a kind, and no session, no worktree, no branch and no cost. Only after ${HUMAN} has confirmed the task in conversation — a team's \`${LEAD_DISPATCHES}\` switch does not cover recording — and you may batch several once they have said yes to them. What it is for: an idea worth keeping that is not worth starting right now, and an approved task that has nowhere to go because the worker cap is full. Write the body as if a worker were about to read it — the moment you discuss an idea is the moment you know most about it, and an hour later that context is gone. ADDING IS NOT STARTING. A pending task never becomes a worker on its own — not on a freed slot, not on a timer, and not on the yes that got it recorded. Starting one needs a fresh, per-task yes from ${HUMAN}, however short. The model is validated now and stored as you gave it; omit it and it resolves to the team default at the moment it actually starts, which is the right answer for an idea that may sit for a month. Effort is the same: validated now, stored as given, and omitted it is the team default when the task starts. Name what the task is in \`what\` — required, one of four; it is recorded now and carried through the start, and task_set_tags changes it. Returns the tidied id — that, not the label you typed, is the name to start it by later, with task_start.`,
     inputSchema: {
       type: 'object',
       properties: {

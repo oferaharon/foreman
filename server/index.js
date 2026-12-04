@@ -64,6 +64,7 @@ import {
 import { TaskStore, TASK_KINDS } from './tasks.js';
 import { EXIT_GONE_TIMEOUT_MS, STILL_UP, exitAndWait, waitNamesGone } from './exit-session.js';
 import { parseTags } from '../web/task-tags.js';
+import { LEAD_DISPATCHES, leadMayDispatch } from '../web/lead-dispatch.js';
 import { createWorktree, removeWorktree, pruneWorktrees, runSetup, tidyLabel, WORKTREES_DIR } from './worktree.js';
 import {
   writeWorkerSettings,
@@ -1918,6 +1919,27 @@ async function teamListEntry(repo) {
 const WORKER_CAP = Number(process.env.FOREMAN_WORKER_CAP || 3);
 
 /**
+ * Dispatches that have passed every check and have no task record yet, per repo.
+ *
+ * Cutting a worktree fetches first, so it takes seconds, and the record the cap counts is
+ * only written after it. A lead that may start several workers at once would pass the cap
+ * check with every one of them, so an `unasked` dispatch counts these too.
+ */
+const startingByRepo = new Map();
+const startingIn = (repo) => startingByRepo.get(repo) || 0;
+function markStarting(repo) {
+  startingByRepo.set(repo, startingIn(repo) + 1);
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    const left = startingIn(repo) - 1;
+    if (left > 0) startingByRepo.set(repo, left);
+    else startingByRepo.delete(repo);
+  };
+}
+
+/**
  * A task's tags as a request carries them, for the two routes that record a task.
  *
  * Absent is accepted and means untagged, for now. A running lead's MCP process keeps the
@@ -2029,14 +2051,51 @@ app.post('/api/team/dispatch', async (req, res) => {
   // before teams existed and keeps working without one.
   const team = readTeam(repo);
   const cap = team?.maxWorkers ?? WORKER_CAP;
+
+  // `unasked` is the lead saying the human did not confirm this one. It needs the team's
+  // dispatch switch, read off `team.json` here and not from anything cached at a launch,
+  // and it is settled before `createWorktree` so a refusal leaves nothing behind.
+  //
+  // This is the wall, and it is only half the rule — the split `merge-check.js` makes. The
+  // panel cannot see a conversation, so a lead that omits `unasked` on a dispatch nobody
+  // confirmed is not caught here; the brief is what tells it not to.
+  const unasked = req.body?.unasked ?? false;
+  if (typeof unasked !== 'boolean') {
+    return res.status(400).json({ error: 'unasked is true or false.' });
+  }
+  // One line, because it is drawn as one in the room.
+  const unaskedReason = String(req.body?.unaskedReason || '').replace(/\s+/g, ' ').trim();
+  if (!unasked && unaskedReason) {
+    return res.status(400).json({
+      error: 'unaskedReason goes with unasked: true. A dispatch the human confirmed carries neither.',
+    });
+  }
+  if (unasked && pending) {
+    return res.status(400).json({
+      error: `${promoteId} is a pending task — starting it needs a fresh yes from ${humanName(repo)} whatever the team's switch says.`,
+    });
+  }
+  if (unasked && !leadMayDispatch(team)) {
+    return res.status(409).json({
+      error: `"Lead starts workers without asking" is off for this team — nothing was started. Ask ${humanName(repo)}, and dispatch it on their yes without unasked.`,
+    });
+  }
+  if (unasked && !unaskedReason) {
+    return res.status(400).json({
+      error: `Starting a worker unasked needs a one-line unaskedReason: what ${humanName(repo)} asked for that it serves. It is posted to the room.`,
+    });
+  }
   // Unchanged by promotion, and it has to be: `pending` is outside `ACTIVE` precisely so
   // a backlog cannot fill the cap, which means starting one moves a task *into* the
   // counted set. A promotion at cap is refused exactly like any other dispatch — but the
   // refusal points somewhere: a plain dispatch has nowhere to go but the backlog, and a
   // promotion already has a home to go back to.
-  if (tasks.active(repo).length >= cap) {
+  if (tasks.active(repo).length + (unasked ? startingIn(repo) : 0) >= cap) {
     return res.status(409).json({
-      error: pending
+      error: unasked
+        // Not the backlog: a pending task needs a yes of its own, which this never had.
+        ? `Already ${cap} active workers on this repo — hold ${label} and start it when a slot frees.`
+        : pending
         ? `Already ${cap} active workers on this repo — ${label} stays pending.`
         : `Already ${cap} active workers on this repo — record it with task_add and start it when a slot frees.`,
     });
@@ -2095,13 +2154,18 @@ app.post('/api/team/dispatch', async (req, res) => {
   });
   if (account.error) return res.status(account.status || 409).json({ error: account.error });
 
+  // Nothing above this line awaits, so the cap check and the hold are one step. Released just
+  // below, in the same synchronous run that writes the record counted in its place.
+  const release = markStarting(repo);
   let wt;
   try {
     await pruneWorktrees(repo);
     wt = await createWorktree({ repo, label });
   } catch (err) {
+    release();
     return res.status(400).json({ error: err.message });
   }
+  release();
 
   // Known before the file exists, so `plan_read` can tell "not written yet" apart from
   // "no such task" — and so the brief can name the exact path the planner must write to.
@@ -2308,6 +2372,16 @@ app.post('/api/team/dispatch', async (req, res) => {
       });
     }
 
+    // Started on the lead's own word, so it is said with the reason it gave. `event:
+    // 'unasked'` is the stamp; uncoloured, like the departures above — the green line is the
+    // dispatch, and this is the fact about it.
+    if (unasked) {
+      room.post(repo, {
+        from: 'panel', to: 'lead', kind: 'system', about: label, event: 'unasked',
+        text: `${kind === 'plan' ? 'Planner' : 'Worker'} ${label} was started without asking — ${unaskedReason}`,
+      });
+    }
+
     // Another account is said out loud, the way a model or effort departure is: the worker
     // spends that subscription's quota and the maintainer should be able to see it. Named by
     // nickname or folder, never an email or an id. `event: 'account'` is the stamp, and the
@@ -2327,6 +2401,23 @@ app.post('/api/team/dispatch', async (req, res) => {
     tasks.update(label, { state: 'failed' });
     res.status(500).json({ error: err.message, task: tasks.get(label) });
   }
+});
+
+/**
+ * How many workers a lead can start right now, and whether it may start one unasked — read
+ * off `team.json` and the task store at call time, because `team_status` is where a lead
+ * learns the switch's state and a cached answer would outlive a flip. The same two numbers
+ * the dispatch above decides by. Seeds nothing: a repo with no team reads as off.
+ */
+app.get('/api/team/dispatch', (req, res) => {
+  const repo = String(req.query.folder || '').trim();
+  if (!repo) return res.status(400).json({ error: 'Which folder?' });
+  const team = readTeam(repo);
+  res.json({
+    [LEAD_DISPATCHES]: leadMayDispatch(team),
+    maxWorkers: team?.maxWorkers ?? WORKER_CAP,
+    activeWorkers: tasks.active(repo).length + startingIn(repo),
+  });
 });
 
 /*
@@ -2650,12 +2741,15 @@ app.patch('/api/team/config', async (req, res) => {
     }
     patch.stuckAfterMinutes = mins;
   }
-  // The one toggle that is type-checked rather than stored as sent. Every other boolean
-  // here is read for truthiness by something that merely reports; this one gates a merge,
-  // and `"false"` — the string a form control hands you — is truthy. Refusing a non-boolean
-  // costs a caller one fixed request; accepting one turns the toggle on by accident.
-  if (patch.leadDecidesMerges !== undefined && typeof patch.leadDecidesMerges !== 'boolean') {
-    return res.status(400).json({ error: 'leadDecidesMerges is true or false.' });
+  // The two toggles that are type-checked rather than stored as sent. Every other boolean
+  // here is read for truthiness by something that merely reports; these gate a merge and a
+  // worker's start, and `"false"` — the string a form control hands you — is truthy.
+  // Refusing a non-boolean costs a caller one fixed request; accepting one turns the toggle
+  // on by accident.
+  for (const key of ['leadDecidesMerges', LEAD_DISPATCHES]) {
+    if (patch[key] !== undefined && typeof patch[key] !== 'boolean') {
+      return res.status(400).json({ error: `${key} is true or false.` });
+    }
   }
   const next = { ...team, toggles: { ...team.toggles, ...patch } };
   if (typeof req.body?.maxWorkers === 'number') next.maxWorkers = req.body.maxWorkers;

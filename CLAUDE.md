@@ -11,7 +11,8 @@ http://127.0.0.1:48770 (the LaunchAgent's own job environment carries the bind h
 terminal, a shell function, another launcher — and the panel finds them; it can also start
 one itself, from `+ new`, from a row's `⧉`, by restoring a snapshot, or when a team lead
 dispatches a worker (`server/launch.js`). It still starts nothing on its own: a dispatch
-happens because a lead asked you first. It *ends* a session
+happens because a lead called for one, and the lead asks you first unless you turned that
+team's `leadDispatches` switch on. It *ends* a session
 in exactly three places — the bin on a rail row, a task closed `done` once its PR is
 verified merged, and **automatic hibernation**, which is **off by default** and, once a
 human turns it on, `/exit`s an eligible idle session through the guarded path from one
@@ -205,6 +206,16 @@ housekeeping, `deployed.js` whether a merged task is actually running on this Ma
   toggle reaches the next lead, not a running one.
 - **Nothing kills a worker automatically.** Stuck, silent, looping — all of it surfaces;
   none of it `/exit`s. That is a human's call, and `assertNotBlocked` is the backstop.
+
+**A lead asks before every dispatch, unless the team's `leadDispatches` switch is on** ("Lead
+starts workers without asking", off by default, `web/lead-dispatch.js`). It waives the asking
+alone: the work must serve something the human asked for, `task_start` keeps its own per-task
+yes, merges and plan approvals are untouched, and max workers is the limit. Read off
+`team.json` per call — `GET /api/team/dispatch`, which `team_status` relays — never baked into
+the brief, which is one wording for every team. The wall: an `unasked: true` dispatch is
+refused with nothing created while it is off, and is a room line (`event: 'unasked'`) while
+it is on. The discipline: the panel cannot see the conversation, so a lead that omits
+`unasked` is not caught. The panel still starts nothing itself.
 
 **A worker is one of two kinds.** `task_dispatch` with `kind: 'plan'` starts a **planner**:
 it researches the repo, writes one document to `<teamDir>/plans/<task>.md`, and reports.
@@ -1498,7 +1509,7 @@ stands, so no receipt-less sibling can be inferred onto it after a restart —
 carry, keyed on `event` — green for a dispatch, amber for a conflict, dashed grey for a
 task merely `pending`, accent for a lead's own self-merge, plain `--ink-muted` for
 everything else, the server-stamped events (`closed`, `pr`, `started`, `model`,
-`effort`, `account`) included. Tier 2 (`chat`, `status`, `answer`, legacy `link`) is the panel's own rooms
+`effort`, `account`, `unasked`) included. Tier 2 (`chat`, `status`, `answer`, legacy `link`) is the panel's own rooms
 bubble, full column width, one `--peer-N` hue per speaker on the pill and nowhere else; the
 lead's line keeps the accent edge and 7% tint instead of a hue, and a `lead → [worker]`
 line draws the recipient as that worker's own pill, from the same `roomPill` function both

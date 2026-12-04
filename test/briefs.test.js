@@ -177,6 +177,22 @@ test('the self-merge paragraphs follow the team’s own toggle, not a default', 
   assert.ok(!off.brief.includes('task_merge_check'), 'off: it is not');
 });
 
+test('the dispatch switch changes nothing in the brief: one wording, read live', async () => {
+  const repo = makeRepo('switch', { origin: 'https://github.com/example/switch.git' });
+  resetForgeCache();
+  resetBaseBranchCache();
+  const args = { repo, teamDir: teamDir(repo), decisionsFile: path.join(teamDir(repo), 'decisions.md') };
+
+  const off = await assembleLead({ ...args, config: teamDefaults(repo) });
+  const on = await assembleLead({ ...args, config: { ...teamDefaults(repo), toggles: { leadDispatches: true } } });
+  assert.equal(on.brief, off.brief, 'a brief is written once and the switch is not');
+  assert.match(off.brief, /## This team's dispatch switch/);
+
+  // And the modal shows the same one.
+  const { briefs } = await briefsFor(repo);
+  assert.equal(briefs.lead, off.brief);
+});
+
 test('the foreman MCP entry has one spelling, and a worker’s carries its task', () => {
   const lead = foremanEntry({ repo: '/x/alpha', role: 'lead', port: 1234 });
   assert.equal(lead.type, 'stdio');
