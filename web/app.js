@@ -12546,7 +12546,7 @@ function createPane(slot, host) {
       LEAD_DISPATCHES,
       'Lead starts workers without asking',
       'Off: the lead asks you before every worker. On: it starts as many as the work needs, up to max workers, and tells you what it started. A worker it says it started without asking is a line in the room, with the reason. Merges, plan approvals and pending tasks still come to you.',
-      'Off, the lead asks you before every worker. On, it starts as many as the work needs, up to max workers; merges, plan approvals and pending tasks still come to you. A lead already running needs one relaunch to learn about this switch; after that, on and off take effect straight away.',
+      'On, it starts as many as the work needs, up to max workers. Merges, plan approvals and pending tasks still come to you. A lead already running needs one relaunch to learn about this switch; after that, on and off take effect straight away.',
     ],
     // This one's note carries a trust consequence and a takes-effect-later gotcha, for the
     // same reason.
