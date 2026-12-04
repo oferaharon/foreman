@@ -3,6 +3,7 @@ import path from 'node:path';
 import { STATE_DIR } from './config.js';
 import { DEFAULT_WORKER_MODEL, DEFAULT_WORKER_EFFORT, readStoredModel } from './worker-models.js';
 import { mcpServerRule } from './project-mcp.js';
+import { LEAD_DISPATCHES } from '../web/lead-dispatch.js';
 
 /**
  * A team is a folder under `STATE_DIR/teams/`, keyed by the repo's full path with each
@@ -109,6 +110,13 @@ const DEFAULTS = {
     //                     with this on and leadMerges off the lead decides and then still
     //                     stops on a permission prompt the maintainer answers.
     leadDecidesMerges: false,
+    // Whether the lead may start workers without asking first (`web/lead-dispatch.js`). It
+    // waives the *asking* and nothing else: it reaches no merge, no plan approval and no
+    // pending task, and none of the three above implies it or is implied by it. The panel
+    // still starts nothing itself — a worker exists because a lead called `task_dispatch`.
+    // Unlike the merge pair it changes neither the brief nor the settings file, so it is
+    // read per request and takes effect at once.
+    [LEAD_DISPATCHES]: false,
     flagConflicts: true,
     stuckAfterMinutes: 20,
   },

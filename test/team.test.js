@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /*
  * TEAMS_DIR is derived from STATE_DIR at import time, so the env var has to be set
@@ -14,6 +17,7 @@ const {
   MAX_REVIEW_PATHS, MAX_REVIEW_PATH_LENGTH,
 } = await import('../server/team.js');
 const { FALLBACK, humanName } = await import('../server/human-name.js');
+const { leadMayDispatch } = await import('../web/lead-dispatch.js');
 
 test.after(() => {
   fs.rmSync(process.env.FOREMAN_STATE_DIR, { recursive: true, force: true });
@@ -59,6 +63,7 @@ test('stored config wins, new defaults fill gaps', () => {
   // This is what "a maintainer on an older team.json sees nothing change" means in code.
   assert.equal(team.toggles.leadDecidesMerges, false, 'off, and off is what nothing means');
   assert.deepEqual(team.humanReviewPaths, [], 'and no paths are reserved, because the toggle is off');
+  assert.equal(team.toggles.leadDispatches, false, 'nor may the lead start workers unasked');
 });
 
 test('the panel fold is remembered per team, and stays out of the dials', () => {
@@ -146,6 +151,38 @@ test('the dispatch defaults: Opus 5.5 workers, leadMerges off', () => {
   // held here is the ruling, not the wiring.
   assert.equal(config.defaultModel, 'claude-opus-5-5', 'the ruled default is Opus 5.5');
   assert.equal(config.toggles.leadMerges, false, 'trust is handed over explicitly, never seeded');
+});
+
+test('a fresh team asks before every dispatch, and only a stored `true` says otherwise', () => {
+  const { config, configFile } = ensureTeam('/Users/x/Code/Asks');
+  assert.equal(config.toggles.leadDispatches, false, 'nothing seeds it on');
+  assert.equal(JSON.parse(fs.readFileSync(configFile, 'utf8')).toggles.leadDispatches, false);
+
+  assert.equal(leadMayDispatch({ toggles: { leadDispatches: true } }), true);
+  // Hand-edited, absent, and no team at all: everything that is not exactly true is off.
+  for (const v of [false, undefined, null, 'true', 'false', 1]) {
+    assert.equal(leadMayDispatch({ toggles: { leadDispatches: v } }), false, String(v));
+  }
+  for (const team of [null, undefined, {}, { toggles: null }]) assert.equal(leadMayDispatch(team), false);
+  // Neither of its neighbours turns it on.
+  assert.equal(leadMayDispatch({ toggles: { mergePRs: true, leadMerges: true, leadDecidesMerges: true } }), false);
+});
+
+test('the dispatch switch leaves the lead\'s permission settings alone', () => {
+  // It gates a tool call the panel decides, so there is no permission rule in it to add.
+  assert.ok(!JSON.stringify(leadSettings({ repo: '/x/alpha', dir: '/t' })).includes('ispatch'));
+});
+
+test('the switch\'s key is spelled in one file', () => {
+  // `docs/traps/one-spelling.md`: every script that needs the key imports it.
+  for (const dir of ['server', 'mcp', 'web', path.join('web', 'm')]) {
+    for (const name of fs.readdirSync(path.join(ROOT, dir)).filter((n) => n.endsWith('.js'))) {
+      const rel = path.join(dir, name);
+      if (rel === path.join('web', 'lead-dispatch.js')) continue;
+      const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+      assert.doesNotMatch(src, /['"]leadDispatches['"]|\.leadDispatches\b|leadDispatches:/, rel);
+    }
+  }
 });
 
 test('a fresh team decides no merges of its own, and reserves nothing', () => {

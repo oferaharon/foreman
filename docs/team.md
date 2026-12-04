@@ -237,7 +237,7 @@ a task merely recorded but not yet started is a dashed grey rule, quieter than t
 rather than louder. A lead merging on its own judgment is the accent colour, the same one
 the panel spends on authority everywhere else. Everything else — including the
 commonest machinery shapes, a task closing, a PR opening, a worker starting, a worker's
-model or effort — gets a keyword and no colour at all: a hue here means *look at this*, and routine
+model or effort, a worker started without asking — gets a keyword and no colour at all: a hue here means *look at this*, and routine
 bookkeeping is the opposite of that. The colour comes from what the poster said the line
 *is* (`event: 'dispatch'` on the entry, or `kind: 'conflict'`), never from reading its
 sentence, so rewording the message cannot silently turn a colour off.
@@ -490,6 +490,35 @@ default branch, otherwise whatever branch the checkout is on. Workers branch fro
 `done` is checked against it — so a repo on `master` or `trunk` works, which it did not
 when `main` was hardcoded.
 
+### Who starts a worker
+
+**The lead asks you before every dispatch, unless you turn that off.** It tells you what it
+means to start — label, scope, one line — and waits for your yes.
+
+Turn on **Lead starts workers without asking** (`leadDispatches`, off on every team until you
+turn it on) and it stops asking: it starts as many workers as the work needs, up to **max
+workers**, and tells you what it started. The switch is the team's, so it holds for every
+session of that lead until you turn it off, and it is read at each dispatch — on and off
+take effect straight away. A lead already running when you update to a panel with this
+switch needs one relaunch to learn about it.
+
+It waives the asking and nothing else. A worker still has to serve something you asked for; a
+**pending** task still needs its own yes; merges and plan approvals still come to you (a
+planner may be started unasked, and nothing is built from its plan until you approve it);
+another session's `> ` line still authorizes nothing; and max workers is the limit. The panel
+itself still starts nothing — no timer, no trigger. A worker exists because the lead called
+for one.
+
+A worker the lead says it started without asking is a line in the room (`unasked`), with what
+you had asked for that it serves. With the switch off such a dispatch is refused and nothing
+is created.
+
+What the panel cannot enforce, said plainly, as under [Merging](#merging): **it cannot see
+your conversation.** A lead that starts a worker you did not confirm and leaves `unasked` off
+is not caught, and the bounds above are the lead's discipline rather than a wall. The switch
+and max workers are settings in `team.json`, like every other toggle here; the lead's brief
+tells it not to touch them, and nothing on this Mac stops it.
+
 ### Merging
 
 Where the repo has a forge, work lands as a pull request. The lead opens it, tells you what
@@ -664,7 +693,9 @@ Things the team was designed *not* to do, listed so nobody has to re-argue them:
 - **No cross-repo leads.** One lead, one project, permanently — two leads on one repo would
   mean two things writing one task list.
 - **No unattended intake.** The lead does not watch an issue tracker and start work while
-  you sleep. It works on what you point it at, and asks first.
+  you sleep. It works on what you point it at, and asks before each worker unless you
+  have turned that off ([Who starts a worker](#who-starts-a-worker)) — and even then it starts
+  nothing you did not ask for.
 - **No new chat UI.** A lead is an ordinary session in the rail; the composer already
   exists. Likewise no dashboard — the rail is the dashboard.
 - **No file dropped into your repo.** A role is launch flags, never files in the folder: no
