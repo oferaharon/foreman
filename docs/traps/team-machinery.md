@@ -280,11 +280,21 @@ held per pane in `clearRecs`, outside the rebuilt composer and outside `composer
 
 **Cache a three-dot diff on both shas, not the branch tip alone.** `base...branch`
 changes its answer when *main* moves even though the branch tip did not — and main moves
-at every merge, which is this feature's whole subject. `conflicts.js` keys its own cache
-on the branch sha alone and is right to, for its own question ("what has this worker
-changed"); this file's question is "what would land next to what", which the same key
-would answer with a diff taken before the thing that mattered moved. The key here is
+at every merge, which is this feature's whole subject. The key here is
 `${repo}:${branchSha}:${baseSha}`, both resolved to shas via `shaOf`.
+
+This page used to say `conflicts.js` keyed its own cache on the branch sha alone and was
+right to. **It was wrong, and it cost a team's room five false conflict posts in eight
+minutes.** A worker merged into the base with its task left open in `review` never moves
+its tip again, so the tip-only key held its whole pre-merge diff for as long as the task
+stayed open, and every sibling that merged the base in was flagged against all of it. The
+scanner now keys on both shas too, and goes further, because its question is "what can
+still collide" rather than "what did it touch": a branch `mergedInto` the base contributes
+no committed paths, the committed side is `base...branch` ∩ `base branch` (so a squash or a
+cherry-pick that put the bytes on the base drops out), and the dirty side keeps a path only
+where the worktree differs from the base — the mid-merge case in
+[git#a-merge-in-progress-stages-everything-incoming](git.md#a-merge-in-progress-stages-everything-incoming).
+`unlandedPaths` in `server/conflicts.js` carries the measurement.
 
 ## A signature joined with an invisible character
 

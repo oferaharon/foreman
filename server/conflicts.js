@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { mergedInto, shaOf } from './deployed.js';
 
 const run = promisify(execFile);
 const git = (dir, args) => run('git', ['-C', dir, ...args]);
@@ -91,9 +92,12 @@ const git = (dir, args) => run('git', ['-C', dir, ...args]);
  * precisely the collision this module exists to find.
  *
  * @param {string} stdout raw `--porcelain -z` output
+ * @param {Set<string>|null} [untracked] when given, every `??` path is also added here —
+ *   `git diff` cannot see an untracked file, so the base filter below has to know which
+ *   ones they are rather than drop them for being absent from its answer
  * @returns {Set<string>}
  */
-export function parsePorcelainZ(stdout) {
+export function parsePorcelainZ(stdout, untracked = null) {
   const paths = new Set();
   const fields = String(stdout).split('\0');
   for (let i = 0; i < fields.length; i++) {
@@ -101,6 +105,7 @@ export function parsePorcelainZ(stdout) {
     if (!entry) continue; // the empty tail after the final NUL
     const named = entry.slice(3); // `XY path`, and never trimmed — see the header
     if (named) paths.add(named);
+    if (named && untracked && entry.startsWith('??')) untracked.add(named);
     const [x, y] = entry;
     if (x === 'R' || x === 'C' || y === 'R' || y === 'C') {
       const original = fields[++i]; // consumed, not iterated onto
@@ -128,11 +133,11 @@ async function branchPaths(repo, base, branch) {
   return new Set(stdout.split('\0').filter(Boolean));
 }
 
-async function dirtyPaths(worktree) {
+async function dirtyPaths(worktree, untracked = null) {
   // -uall, or an untracked file in a new directory collapses to `?? src/` and its path
   // never matches the other worker's — measured, the test caught it.
   const { stdout } = await git(worktree, ['status', '--porcelain', '-uall', '-z']);
-  return parsePorcelainZ(stdout);
+  return parsePorcelainZ(stdout, untracked);
 }
 
 /** Every path a task is touching: committed on its branch ∪ dirty in its worktree. */
@@ -141,39 +146,120 @@ export async function taskPaths({ repo, base, branch, worktree }) {
   return new Set([...committed, ...dirty]);
 }
 
+const nulList = (stdout) => new Set(stdout.split('\0').filter(Boolean));
+const intersect = (a, b) => new Set([...a].filter((p) => b.has(p)));
+
+/**
+ * What the scanner actually compares: the paths a task changed **that are not on the base
+ * yet**. `taskPaths` above is "what did it touch"; this is "what can still collide", and
+ * the gap between the two is every false flag the scanner used to post.
+ *
+ * Measured in a throwaway repo, the sequence that produced them — worker a merged into
+ * `main` with its task still open in `review`, then worker b running `git merge main` and
+ * stopping on a conflict:
+ *
+ *     a: main...agent/a                 (empty — a is an ancestor of main)
+ *     b: status --porcelain -uall       A  a1.txt / A  a2.txt / UU s.txt
+ *     b: diff --name-only main          b1.txt / s.txt
+ *
+ * Mid-merge, porcelain lists every file arriving *from* main as staged, so b's dirty side
+ * was a's whole merged change — and a's own side still had it too, from a cache keyed on a
+ * branch tip that never moves again once it is merged. Three filters, one per side:
+ *
+ * 1. **A branch already in the base has nothing left to collide with** — `mergedInto`, the
+ *    same answer the task close asks before it force-deletes, never a second spelling of
+ *    it. Its committed side is empty and costs no diff. Its dirty side is still read, and
+ *    that is not a nicety: a freshly dispatched worker with no commits yet has a tip equal
+ *    to its base, which is "an ancestor" too, and all of its work is dirt.
+ * 2. **The committed side is `base...branch` ∩ `base branch`** — what the branch changed
+ *    since it forked, less whatever the base now holds byte for byte. Three-dot alone
+ *    keeps naming a change after it lands by any route that is not ancestry (a squash
+ *    merge, a cherry-pick); two-dot alone would name everything the base did since the
+ *    fork. Both are `--no-renames -z`, for the reasons `branchPaths` carries.
+ * 3. **The dirty side keeps a path only if the worktree differs from the base there** —
+ *    `git diff <base>` run inside the worktree compares the working tree to the base
+ *    commit, staged and unstaged together, which is exactly what drops a1/a2 above and
+ *    keeps b's own `b1.txt` and the genuinely contested `s.txt`. Untracked files are
+ *    invisible to that diff, so they are kept as they are: nothing in the base matches a
+ *    file the index has never seen.
+ *
+ * **No fetch, deliberately.** The panel makes no network call on a timer, and the scan
+ * never needs one for this sequence: worktrees share refs with the main checkout, so the
+ * worker's own `git fetch` before `git merge origin/<base>` freshens the very ref this
+ * reads, and the lead's pull after a merge does the same. A forge merge nobody here has
+ * fetched yet stays flagged until somebody does — on unmerged-as-far-as-this-disk-knows
+ * work, which is the honest reading of it.
+ *
+ * @returns {Promise<Set<string>>}
+ */
+async function unlandedPaths(t, cache) {
+  const repo = t.repo;
+  let committed = new Set();
+  let baseSha = t.base ? await shaOf(repo, t.base) : null;
+  if (t.branch) {
+    if (!baseSha) throw new Error(`no base for ${t.id}`); // as before: skip, keep scanning
+    const merged = await mergedInto(repo, { branch: t.branch, base: t.base, doFetch: false });
+    if (merged.gone) throw new Error(`branch gone for ${t.id}`);
+    if (!merged.merged) {
+      const branchSha = await shaOf(repo, t.branch);
+      // Keyed on **both** shas: `base...branch` changes its answer when the base moves and
+      // the tip does not — the merge-queue trap (`mergePaths`), relearned here, where the
+      // tip-only key held a merged branch's whole diff for as long as its task stayed open.
+      const hit = cache.get(t.id);
+      if (hit?.branchSha === branchSha && hit?.baseSha === baseSha) {
+        committed = hit.paths;
+      } else {
+        const [made, differs] = await Promise.all([
+          git(repo, ['diff', '--name-only', '--no-renames', '-z', `${baseSha}...${branchSha}`]),
+          git(repo, ['diff', '--name-only', '--no-renames', '-z', baseSha, branchSha]),
+        ]);
+        committed = intersect(nulList(made.stdout), nulList(differs.stdout));
+        cache.set(t.id, { branchSha, baseSha, paths: committed });
+      }
+    }
+  }
+  // The porcelain read runs every scan — dirt has no sha to cache by.
+  const untracked = new Set();
+  let dirty = await dirtyPaths(t.worktree, untracked);
+  if (dirty.size && baseSha) {
+    const { stdout } = await git(t.worktree, ['diff', '--name-only', '--no-renames', '-z', baseSha]);
+    const differs = nulList(stdout);
+    dirty = new Set([...dirty].filter((p) => differs.has(p) || untracked.has(p)));
+  }
+  return new Set([...committed, ...dirty]);
+}
+
+const ACTIVE = new Set(['dispatched', 'working', 'review']);
+
 export function createConflictScanner({ tasks, readTeam, postConflict }) {
-  const diffCache = new Map(); // task id -> { sha, paths } — the committed side only
-  const flagged = new Set(); // "a|b|path,path" — same pair + same overlap never re-posts
+  const diffCache = new Map(); // task id -> { branchSha, baseSha, paths } — committed side only
+  // "a|b" -> every path already named for that pair. A pair is posted once, and again only
+  // when a path it has never been posted for joins the overlap: a shrinking set, or the
+  // same set recomputed, is not news. The old key was pair + exact overlap, which re-posted
+  // on every wobble of the set — five posts in eight minutes for one pair.
+  const posted = new Map();
 
   async function scan({ now = Date.now() } = {}) {
     const byRepo = new Map();
+    const live = new Set();
     for (const t of tasks.list()) {
-      if (t.state !== 'dispatched' && t.state !== 'working' && t.state !== 'review') continue;
+      if (!ACTIVE.has(t.state)) continue;
       if (!t.worktree) continue; // review still owns an unmerged branch — it collides too
+      live.add(t.id);
       if (!byRepo.has(t.repo)) byRepo.set(t.repo, []);
       byRepo.get(t.repo).push(t);
     }
+    // Forget tasks that left the active set, so neither map grows for the panel's lifetime.
+    for (const id of diffCache.keys()) if (!live.has(id)) diffCache.delete(id);
+    for (const key of posted.keys()) if (!key.split('|').every((id) => live.has(id))) posted.delete(key);
+
     for (const [repo, group] of byRepo) {
       if (group.length < 2) continue;
       if (!(readTeam(repo)?.toggles?.flagConflicts ?? true)) continue;
       const touched = [];
       for (const t of group) {
         try {
-          // The branch diff is cached by head sha; the porcelain read runs every scan —
-          // dirt has no sha to cache by, and it is the cheap half anyway.
-          let committed = new Set();
-          if (t.branch) {
-            const sha = (await git(repo, ['rev-parse', t.branch])).stdout.trim();
-            const hit = diffCache.get(t.id);
-            if (hit?.sha === sha) {
-              committed = hit.paths;
-            } else {
-              committed = await branchPaths(repo, t.base, t.branch);
-              diffCache.set(t.id, { sha, paths: committed });
-            }
-          }
-          const dirty = await dirtyPaths(t.worktree);
-          touched.push({ t, paths: new Set([...committed, ...dirty]) });
+          touched.push({ t, paths: await unlandedPaths(t, diffCache) });
         } catch {
           /* worktree vanished mid-scan, branch gone — skip this task, keep scanning */
         }
@@ -183,9 +269,11 @@ export function createConflictScanner({ tasks, readTeam, postConflict }) {
           const overlap = [...touched[i].paths].filter((p) => touched[j].paths.has(p)).sort();
           if (!overlap.length) continue;
           const pair = [touched[i].t.id, touched[j].t.id].sort();
-          const key = `${pair.join('|')}|${overlap.join(',')}`;
-          if (flagged.has(key)) continue;
-          flagged.add(key);
+          const key = pair.join('|');
+          const seen = posted.get(key) ?? new Set();
+          if (overlap.every((p) => seen.has(p))) continue;
+          for (const p of overlap) seen.add(p);
+          posted.set(key, seen);
           postConflict(repo, { tasks: pair, paths: overlap, now });
         }
       }

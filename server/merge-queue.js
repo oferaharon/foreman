@@ -87,9 +87,9 @@ export async function mergePaths(repo, { branch, base } = {}, deps = {}) {
    *
    * `base...branch` is three-dot, so its answer changes when **main** moves even though
    * the branch tip did not — and main moves at every merge, which is this feature's whole
-   * subject. `conflicts.js` keys on the branch sha and is right to for its own question;
-   * keying on it here would answer the question this file exists to ask with an answer
-   * taken before the thing that changed it.
+   * subject. Keying on the tip alone would answer the question this file exists to ask
+   * with an answer taken before the thing that changed it — which `conflicts.js` did, and
+   * flagged merged work as live until it was fixed the same way.
    */
   const key = `${repo}:${branchSha}:${baseSha}`;
   const hit = cache.get(key);
