@@ -65,7 +65,9 @@ test('the partition is one pass over homeRow, and homeRow’s own `lead` is the 
     // Hibernation item 5: a team whose lead is asleep (`homeRow`'s `asleep`) is drawn on the
     // list, greyed, and is never startable — the server refuses a second lead under a
     // sleeping one's name. Still one pass, still `homeRow`'s own fields and nothing else.
-    /function partitionTeams\(\) \{\s*const rows = \(state\.teams \|\| \[\]\)\.map\(homeRow\);\s*return \{[\s\S]*?live: rows\.filter\(\(r\) => r\.lead \|\| r\.asleep\),\s*startable: rows\.filter\(\(r\) => !r\.lead && !r\.asleep\),\s*\};\s*\}/,
+    // The drawn half is sorted awake-first (`awakeFirst`, the ruling of 2026-12-04); the sort
+    // reorders, it never filters, so membership is still exactly this test.
+    /function partitionTeams\(\) \{\s*const rows = \(state\.teams \|\| \[\]\)\.map\(homeRow\);\s*return \{[\s\S]*?live: awakeFirst\(rows\.filter\(\(r\) => r\.lead \|\| r\.asleep\)\),\s*startable: rows\.filter\(\(r\) => !r\.lead && !r\.asleep\),\s*\};\s*\}/,
   );
 
   // `leadFor` is what fills that field, and it stays a function with exactly one caller —
