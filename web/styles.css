@@ -4464,6 +4464,28 @@ body.pin-reordering * { cursor: grabbing !important; }
 
 .queue-item.next .queue-pos { color: var(--accent); }
 
+/* Frozen: an interrupt stopped this pile and nothing in it goes until it is released. The
+   head carries the release button, so it becomes a row; the held items fade a step. */
+.queue-head.frozen {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  color: var(--working);
+}
+
+.queue-release {
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  padding: 0 0.15rem;
+}
+
+.queue-release:hover { text-decoration: underline; }
+.queue-release:disabled { opacity: 0.4; }
+.queue-item.held .queue-text { color: var(--ink-muted); }
+
 .queue-text {
   flex: 1;
   color: var(--ink);

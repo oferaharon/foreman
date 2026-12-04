@@ -17516,18 +17516,35 @@ function createPane(slot, host) {
     queue.replaceChildren();
     if (!items.length) return;
 
+    // Frozen is what an interrupt leaves: the pile it stopped stays here, delivered to
+    // nobody, until someone releases it or drops what went stale. Only an interrupt's own
+    // text (`urgent`) still goes — so "next" marks the head only when it really is next.
+    const frozen = Boolean(s.queueFrozen);
     const head = document.createElement('div');
-    head.className = 'queue-head';
-    head.textContent = `${items.length} waiting · sends when this session is free`;
+    head.className = `queue-head${frozen ? ' frozen' : ''}`;
+    const headText = document.createElement('span');
+    headText.textContent = frozen
+      ? `${items.length} waiting · frozen by an interrupt — sends nothing until released`
+      : `${items.length} waiting · sends when this session is free`;
+    head.append(headText);
+    if (frozen) {
+      const release = document.createElement('button');
+      release.className = 'queue-release';
+      release.textContent = 'release';
+      release.title = 'Resume delivery — one message each time this session is free, oldest first';
+      release.onclick = () => releaseQueue(s.id, release);
+      head.append(release);
+    }
     queue.append(head);
 
     items.forEach((item, i) => {
+      const goesNext = i === 0 && (!frozen || item.urgent);
       const row = document.createElement('div');
-      row.className = `queue-item${i === 0 ? ' next' : ''}${item.error ? ' failed' : ''}`;
+      row.className = `queue-item${goesNext ? ' next' : ''}${item.error ? ' failed' : ''}${frozen && !item.urgent ? ' held' : ''}`;
 
       const pos = document.createElement('span');
       pos.className = 'queue-pos';
-      pos.textContent = i === 0 ? '→' : `${i + 1}`;
+      pos.textContent = goesNext ? '→' : `${i + 1}`;
       row.append(pos);
 
       const body = document.createElement('span');
@@ -19270,6 +19287,22 @@ function createPane(slot, host) {
     if (!composerEl) return;
     composerEl.hint.className = 'composer-hint err';
     composerEl.hint.textContent = message;
+  }
+
+  /** Thaw a queue an interrupt froze. The roster frame that follows repaints the list. */
+  async function releaseQueue(sessionId, btn) {
+    btn.disabled = true;
+    try {
+      const res = await fetch(`/api/sessions/${sessionId}/queue/release`, { method: 'POST' });
+      if (!res.ok) {
+        const { error } = await res.json().catch(() => ({}));
+        setComposerNote(error || `Could not release the queue (${res.status}).`, 'err');
+        btn.disabled = false;
+      }
+    } catch (err) {
+      setComposerNote(err.message, 'err');
+      btn.disabled = false;
+    }
   }
 
   /** Drop something you typed ahead and thought better of. */

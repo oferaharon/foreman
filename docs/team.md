@@ -379,7 +379,12 @@ reads its next message as though the turn had simply finished. It exists because
 `worker_send` reading "stop" is handed to the send queue and waits behind the very turn it
 was meant to end, so the worker burns that turn first and only then reads you. The lead
 reaches for it when a worker is looping or is still working on something you have
-cancelled, and it can carry a message to deliver straight after the stop. **Nothing calls
+cancelled, and it can carry a message to deliver straight after the stop — **ahead of
+everything already waiting**, because an interrupt freezes that worker's queue: nothing
+in it is typed until the lead (`worker_queue`: list, release, delete one, clear) or you
+(the composer's **release** and ✕) decide. `worker_send` answers how many messages now
+wait and whether they are frozen, `team_status` shows both per worker, and the brief
+tells the lead not to stack messages on a busy worker. **Nothing calls
 it automatically** — no watcher, no loop detector: it is the lead's own judgment, per
 worker, and every call writes one line to the room, so each time it pulled the cord is
 visible to you. Stopping a turn is not a substitute for surfacing a stuck worker, and the

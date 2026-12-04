@@ -1864,14 +1864,30 @@ function renderQueue(session) {
   el.queue.replaceChildren();
   if (!items.length) return;
 
+  // Frozen is what an interrupt leaves: nothing here goes until it is released, except an
+  // interrupt's own text (`urgent`), which is why "next" marks the head only when it is.
+  const frozen = Boolean(session?.queueFrozen);
   const head = document.createElement('div');
-  head.className = 'm-queue-head';
-  head.textContent = `${items.length} waiting · sends when this ${kindWord()} is free`;
+  head.className = `m-queue-head${frozen ? ' is-frozen' : ''}`;
+  const headText = document.createElement('span');
+  headText.textContent = frozen
+    ? `${items.length} waiting · frozen by an interrupt`
+    : `${items.length} waiting · sends when this ${kindWord()} is free`;
+  head.append(headText);
+  if (frozen) {
+    const release = document.createElement('button');
+    release.type = 'button';
+    release.className = 'm-queue-release';
+    release.textContent = 'Release';
+    release.setAttribute('aria-label', 'Release — resume delivery, oldest first');
+    release.addEventListener('click', () => releaseQueue(release));
+    head.append(release);
+  }
   el.queue.append(head);
 
   items.forEach((item, i) => {
     const row = document.createElement('div');
-    row.className = `m-queue-item${i === 0 ? ' is-next' : ''}`;
+    row.className = `m-queue-item${i === 0 && (!frozen || item.urgent) ? ' is-next' : ''}`;
 
     const text = document.createElement('span');
     text.className = 'm-queue-text';
@@ -1898,6 +1914,23 @@ function renderQueue(session) {
   });
 }
 
+/** Thaw a queue an interrupt froze; the reply is applied at once, as `unqueue`'s is. */
+async function releaseQueue(btn) {
+  const id = view.ctx?.sessionId;
+  if (!id) return;
+  btn.disabled = true;
+  try {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/queue/release`, { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) throw new Error(data.error || 'Could not release the queue.');
+    renderQueue({ ...(view.ctx.session() || {}), queued: data.queued || [], queueFrozen: false });
+  } catch (err) {
+    btn.disabled = false;
+    view.el.err.textContent = err.message || String(err);
+    view.el.err.hidden = false;
+  }
+}
+
 async function unqueue(itemId, btn) {
   const id = view.ctx?.sessionId;
   if (!id) return;
@@ -1912,7 +1945,7 @@ async function unqueue(itemId, btn) {
     // The endpoint refreshes the registry, so the roster frame is on its way — but the
     // reply already carries the new list and there is no reason to leave a dropped message
     // on screen for a poll.
-    renderQueue({ ...(view.ctx.session() || {}), queued: data.queued || [] });
+    renderQueue({ ...(view.ctx.session() || {}), queued: data.queued || [], queueFrozen: Boolean(data.frozen) });
   } catch (err) {
     btn.disabled = false;
     view.el.err.textContent = err.message || String(err);
