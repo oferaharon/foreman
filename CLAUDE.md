@@ -366,7 +366,7 @@ question box is `dialog` + `question`, not `needs-decision`.
   [→](docs/traps/team-machinery.md#the-interrupt-row-never-moves)
 - `server/watch.js` — **An event inside the nudge's 60 s floor used to be dropped without a trace…**
   [→](docs/traps/team-machinery.md#the-nudge-floor-dropped-events)
-- `server/merge-queue.js` — **Cache a three-dot diff on both shas…**
+- `server/merge-queue.js` · `server/conflicts.js` — **Cache a three-dot diff on both shas…**
   [→](docs/traps/team-machinery.md#cache-a-three-dot-diff-on-both-shas)
 - `web/app.js` — **A signature can be joined with what reads as an empty string and is not.**
   [→](docs/traps/team-machinery.md#a-signature-joined-with-an-invisible-character)
@@ -490,6 +490,8 @@ question box is `dialog` + `question`, not `needs-decision`.
 
 - `server/conflicts.js` · `test/conflicts.test.js` — **`git status --porcelain` collapses an untracked directory to `dir/`.**
   [→](docs/traps/git.md#porcelain-collapses-an-untracked-directory)
+- `server/conflicts.js` — **A merge in progress stages everything incoming…**
+  [→](docs/traps/git.md#a-merge-in-progress-stages-everything-incoming)
 - `server/conflicts.js` · `server/merge-queue.js` · `server/deployed.js` · `test/conflicts.test.js` — **`git diff` and `git status` quote paths differently…**
   [→](docs/traps/git.md#git-diff-and-git-status-quote-paths-differently)
 
