@@ -73,6 +73,7 @@ import { mountLead, updateLead } from './lead.js';
    One comparator for both lists that take it, so the Standalones tab and the Rooms tab cannot
    end up disagreeing about the tie-break or about where a missing stamp lands. */
 import { backAction, bootTab, pushRoute, ROOT_STATE, stampFor, tabForKind } from './history.js';
+import { awakeFirst } from './leads-order.js';
 import { byRecent } from './recent.js';
 /* The Rooms tab's list and the room screen. Its own module with its own state — a phone
    shows one thing at a time, and that stays true only if the second screen is a second
@@ -1155,18 +1156,24 @@ function liveStateWord(s, blocked) {
  * to start a lead that is already up — or hide the one row the home list is also hiding.
  * Two spellings of one rule is this project's oldest lesson in a smaller costume.
  *
- * Both halves come out in `state.teams`' order, which `loadTeams` sorts by name and
- * deliberately not by urgency: the order is a promise about where a row will be, and a list
- * that reorders under a thumb is how you tap the wrong one. `map` and `filter` preserve it,
- * so neither list re-sorts and the sheet is ordered the way home is.
+ * The sheet comes out in `state.teams`' order, which `loadTeams` sorts by name. The drawn
+ * list is re-sorted here, from live state, by `awakeFirst` (`./leads-order.js`): every awake
+ * lead at the top, then the sleepers, each half by name — the maintainer's ruling of
+ * **2026-12-04**. This list was name-only, and deliberately not by urgency, because a list
+ * that reorders under a thumb is how you tap the wrong one; that cost was accepted for this
+ * one fact (awake or not) and no other, so a row moves when its lead wakes or sleeps and
+ * never on an activity tick. Sorting here rather than in `loadTeams` is what makes a wake
+ * or a sleep move the row on the next roster or sleepers frame. The sheet holds only
+ * lead-less teams, so name order is still the order home gives them.
  */
 function partitionTeams() {
   const rows = (state.teams || []).map(homeRow);
   return {
-    // A sleeping lead's card is drawn in the list, in its name order, greyed — and is never
-    // startable. `live` keeps its name because every reader of it means "drawn on Leads";
-    // the tab mark below reads `dot`, which a sleeper never lights.
-    live: rows.filter((r) => r.lead || r.asleep),
+    // A sleeping lead's card is drawn in the list, below every awake one and in its name
+    // order among the sleepers, greyed — and is never startable. `live` keeps its name because
+    // every reader of it means "drawn on Leads"; the tab mark below reads `dot`, which a
+    // sleeper never lights.
+    live: awakeFirst(rows.filter((r) => r.lead || r.asleep)),
     startable: rows.filter((r) => !r.lead && !r.asleep),
   };
 }
@@ -1208,8 +1215,9 @@ function standaloneRows() {
  * session says something. The maintainer overruled it on **2026-09-16**, for this list and the
  * Rooms list, on the phone only: *"On mobile only I'd like the standalone and rooms lists to
  * be sorted by recent at the top."* The cost is exactly the one that reasoning named and it
- * was accepted; the Leads tab still sorts by name (`loadTeams`) and the desktop rail is
- * untouched.
+ * was accepted; the desktop rail is untouched. The Leads tab is not recency-ordered: it
+ * sorts by name with every awake lead first (`awakeFirst`, `./leads-order.js`, the
+ * maintainer's ruling of 2026-12-04) — it moves on a wake or a sleep, never on activity.
  */
 function standaloneSorted() {
   return standaloneRows().slice().sort(byRecent('lastActivity'));
@@ -2870,9 +2878,11 @@ async function loadTeams() {
   try {
     const res = await fetch('/api/teams');
     const data = await res.json();
-    // Sorted here as well as on the server: the order is a promise about where a row will
-    // be, and it should not depend on which end sorted it. The desktop rail reorders by
-    // urgency; a list that reorders under a thumb is how you tap the wrong row.
+    // Sorted by name here as well as on the server, so the order does not depend on which end
+    // sorted it. This is the base order only: the Leads list is re-sorted awake-first from
+    // live state in `partitionTeams` (the maintainer's ruling of 2026-12-04, which accepted a
+    // list that reorders under a thumb for that one fact — awake or not — and no other). The
+    // desktop rail reorders by urgency and is untouched.
     state.teams = (data.teams || [])
       .slice()
       .sort((a, b) => String(a.name).localeCompare(String(b.name), 'en'));
