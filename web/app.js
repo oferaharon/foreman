@@ -75,6 +75,7 @@ import {
 import { funnelIcon } from './funnel-icon.js';
 // The two-step Clear button's rule: which word it wears and when its second press is allowed.
 import { CLEAR_COMMAND, clearView, DEFAULT_CLEAR_PREP, startClear, stepClear } from './clear-phase.js';
+import { HANDOVER_WIDEST, handoverView } from './handover-phase.js';
 // What a session still has running behind its composer, in Claude Code's own words. Two
 // readers — the rail row's second dot and the line above the composer — and one answer.
 import { backgroundWords, backgroundTitle, agoWords, hasAgentList } from './background.js';
@@ -334,6 +335,10 @@ const state = {
   // `{after, keepAwake}`: the setting the loop is using (`'off'` by default) and the names
   // kept awake by hand. Read by the pane header's keep-awake toggle.
   hibernation: { after: null, keepAwake: [] },
+  // `{paneId: {phase, file, error}}`: the Handover button's phase, driven by the server
+  // (`server/handover.js`) so it outlives a tab and reads the same in every window. `{}` is
+  // the ordinary answer, hence `'handovers' in msg`.
+  handovers: {},
   // Whether the band's `archived (N)` fold is shut. This browser's, not the server's, and
   // deliberately: a group's collapse is a fact about your filing and should follow you
   // between windows, while this is a fact about the window you are looking at — the same
@@ -1418,6 +1423,7 @@ function handle(msg) {
     // most of the time hibernation is off. Set before `adopt`, which is what keeps a pane on
     // a session that has just gone to sleep instead of handing it to another one.
     if ('asleep' in msg) state.asleep = Array.isArray(msg.asleep) ? msg.asleep : [];
+    if ('handovers' in msg) state.handovers = msg.handovers && typeof msg.handovers === 'object' ? msg.handovers : {};
     if ('hibernation' in msg) {
       const h = msg.hibernation && typeof msg.hibernation === 'object' ? msg.hibernation : {};
       state.hibernation = { after: h.after ?? null, keepAwake: Array.isArray(h.keepAwake) ? h.keepAwake : [] };
@@ -15599,6 +15605,7 @@ function createPane(slot, host) {
       renderBackgroundLine();
       renderGhostLine();
       paintClearButton();
+      paintHandoverButton();
       paintTermButton();
       updateComposerHint();
     }
@@ -16792,10 +16799,28 @@ function createPane(slot, host) {
 
     let stop = null;
     let stopLabel = null;
+    let handoverBtn = null;
+    let handoverLabel = null;
     let clearBtn = null;
     let clearLabel = null;
     let termBtn = null;
     if (s.interactive) {
+      /*
+       * Handover, immediately left of Clear: one press asks for a note, saves it, `/clear`s
+       * and tells the fresh session to read it (`server/handover.js`). Clear's never-moves
+       * treatment, with the widest word read from `data-widest` so it is spelled once, in
+       * `handover-phase.js`. Its phase is the server's, on the roster frame — outside this
+       * rebuilt tree and outside `composerSig`; `paintHandoverButton` draws it.
+       */
+      handoverBtn = document.createElement('button');
+      handoverBtn.className = 'ghost-btn handover-btn';
+      handoverBtn.dataset.widest = HANDOVER_WIDEST;
+      handoverLabel = document.createElement('span');
+      handoverLabel.className = 'ghost-btn-label';
+      handoverBtn.append(handoverLabel);
+      handoverBtn.onclick = pressHandover;
+      above.append(handoverBtn);
+
       /*
        * Clear, immediately left of interrupt: two presses, the prep message and then
        * `/clear`, with the session's answer between them. Its word changes three ways and
@@ -16884,7 +16909,7 @@ function createPane(slot, host) {
     closeCompletion();
     composerEl = {
       wrap, ta, hint, activity, model, effort, btn, strip, queue, above, merge, ghost, bgLine, stop, stopLabel,
-      clearBtn, clearLabel, termBtn, autoGrow,
+      clearBtn, clearLabel, handoverBtn, handoverLabel, termBtn, autoGrow,
     };
     lastComposerSig = composerSig(s);
     renderAttachments();
@@ -16898,6 +16923,7 @@ function createPane(slot, host) {
     renderMergeQueue();
     renderGhostLine();
     paintClearButton();
+    paintHandoverButton();
     paintTermButton();
     updateComposerHint();
     return wrap;
@@ -17022,6 +17048,49 @@ function createPane(slot, host) {
       if (ok) clearRecs.delete(key);
       else clearRecs.set(key, rec);
       paintClearButton();
+    }
+  }
+
+  /* ------------------------------------------------------- handover --- */
+
+  /** Draw the Handover button from the frame's record for this pane. */
+  function paintHandoverButton() {
+    const btn = composerEl?.handoverBtn;
+    if (!btn) return;
+    const s = current();
+    const wire = (s?.paneId && state.handovers?.[s.paneId]) || null;
+    const v = handoverView(wire, s);
+    if (btn.dataset.pending) v.disabled = true;
+    if (btn.dataset.phase !== v.phase) {
+      btn.dataset.phase = v.phase;
+      composerEl.handoverLabel.textContent = v.word;
+    }
+    btn.disabled = v.disabled;
+    btn.title = v.title;
+  }
+
+  /** Idle or failed: start one. Running: cancel it. The roster frame that follows repaints. */
+  async function pressHandover() {
+    const s = current();
+    const btn = composerEl?.handoverBtn;
+    if (!s?.interactive || !s.paneId || !btn) return;
+    const running = ['asking', 'clearing', 'resuming'].includes(state.handovers?.[s.paneId]?.phase);
+    btn.dataset.pending = '1';
+    paintHandoverButton();
+    try {
+      const res = await fetch(`/api/sessions/${s.id}/handover`, { method: running ? 'DELETE' : 'POST' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) showSendError(body.error || `Handover failed (${res.status}).`);
+      else if (body.handover && s.paneId) state.handovers = { ...state.handovers, [s.paneId]: body.handover };
+      else if (running) {
+        const { [s.paneId]: _gone, ...rest } = state.handovers || {};
+        state.handovers = rest;
+      }
+    } catch (err) {
+      showSendError(err.message);
+    } finally {
+      delete btn.dataset.pending;
+      paintHandoverButton();
     }
   }
 

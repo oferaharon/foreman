@@ -4728,6 +4728,12 @@ body.pin-reordering * { cursor: grabbing !important; }
    moves. `preparing…` is the widest in this face; the `::before` is the measurement. */
 .composer-above > .ghost-btn.clear-btn::before { content: 'preparing…'; }
 
+/* Handover, left of Clear, on the same terms: its word changes with every phase, so the
+   widest is held in the box. Read from `data-widest`, which `app.js` sets from
+   `HANDOVER_WIDEST` in `handover-phase.js` — the word is spelled there and only there. */
+.composer-above > .ghost-btn.handover-btn::before { content: attr(data-widest); }
+.composer-above > .ghost-btn.handover-btn[data-phase='failed'] { color: var(--decision); }
+
 /* Open-a-Terminal, right of interrupt: the header's icon button, one word wide of nothing,
    so it opts out of the held-word grid and keeps `.icon-btn`'s centring. */
 .composer-above > .ghost-btn.term-btn { display: inline-flex; }
