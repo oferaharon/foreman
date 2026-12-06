@@ -7067,6 +7067,9 @@ button.bg-agent:focus-visible { outline: 2px solid var(--accent); outline-offset
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.group-mention-hint {
+  color: var(--ink-faint);
+}
 .group-mention-row:hover,
 .group-mention-row.is-on {
   background: var(--surface-sunk);

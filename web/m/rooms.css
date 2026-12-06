@@ -632,6 +632,13 @@
 
 .m-room-mention-row:last-child { border-bottom: none; }
 
+/* `— everyone` beside `all`: muted, so it never reads as part of the
+   token that gets inserted. `white-space: pre` keeps the space the flex row would eat. */
+.m-room-mention-hint {
+  white-space: pre;
+  color: var(--ink-muted);
+}
+
 .m-room-mention-row.is-on,
 .m-room-mention-row:active {
   background: var(--surface-sunk);

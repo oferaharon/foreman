@@ -4,7 +4,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { mentionsIn, resolveMember } from '../server/rooms-line.js';
+import { ALL_MENTION as SERVER_ALL, addressing, mentionsIn, resolveMember } from '../server/rooms-line.js';
+import { ALL_MENTION, ALL_MENTION_HINT } from '../web/mention-all.js';
 import {
   addableSessions,
   addReason,
@@ -18,6 +19,7 @@ import {
   memberKey,
   memberName,
   memberRow,
+  mentionHint,
   mentionMatches,
   mentionQuery,
   narrowedNames,
@@ -973,27 +975,84 @@ test('the two boundary rules agree — a menu never offers a name the parse woul
   ]) {
     const q = mentionQuery(value, caret);
     assert.ok(q, `no token found in ${JSON.stringify(value)}`);
-    const [name] = mentionMatches(q.query, room);
-    assert.ok(name, `nothing offered for ${JSON.stringify(q.query)}`);
-    const { value: next } = insertMention(value, q.start, caret, name);
-    assert.deepEqual(mentionsIn(next, room.members), [name], `the server does not read ${JSON.stringify(next)}`);
+    const offered = mentionMatches(q.query, room);
+    assert.ok(offered.length, `nothing offered for ${JSON.stringify(q.query)}`);
+    // Every row the menu offers, not just the first: `all` among them must read as `@all`.
+    for (const name of offered) {
+      const { value: next } = insertMention(value, q.start, caret, name);
+      const read = addressing(next, room.members);
+      if (name === ALL_MENTION) {
+        assert.deepEqual(read, { to: [], all: true }, `the server does not read ${JSON.stringify(next)} as @all`);
+      } else {
+        assert.deepEqual(read.to, [name], `the server does not read ${JSON.stringify(next)}`);
+      }
+    }
   }
 });
 
 test('the menu offers the room’s own members, prefix-matched, and never an unmentionable one', () => {
   const room = { members: [member(), member({ name: 'beta-main' }), member({ name: 'gamma-master' })] };
-  assert.deepEqual(mentionMatches('', room), ['alpha-main', 'beta-main', 'gamma-master']);
+  assert.deepEqual(mentionMatches('', room), ['all', 'alpha-main', 'beta-main', 'gamma-master']);
   assert.deepEqual(mentionMatches('be', room), ['beta-main']);
   assert.deepEqual(mentionMatches('BE', room), ['beta-main'], 'the menu is forgiving; the parse is not');
   assert.deepEqual(mentionMatches('zz', room), []);
   assert.deepEqual(mentionMatches('', null), []);
-  assert.deepEqual(mentionMatches('', room, 2), ['alpha-main', 'beta-main']);
+  assert.deepEqual(mentionMatches('', room, 2), ['all', 'alpha-main']);
 
   // `memberName` falls back to the words `a session` for a member holding no id at all —
   // a label for a chip, and a token the parse could never match. The menu must not offer it.
   const nameless = { members: [{ addedAt: 1 }] };
   assert.equal(memberName(nameless.members[0]), 'a session');
   assert.deepEqual(mentionMatches('', nameless), []);
+});
+
+test('`all` is offered first on an empty or prefix query, and nowhere else', () => {
+  const room = { members: [member(), member({ name: 'beta-main' }), member({ name: 'gamma-master' })] };
+  // `@`, `@a`, `@al`, `@all` — and the menu's usual forgiveness about case.
+  assert.deepEqual(mentionMatches('', room)[0], 'all');
+  assert.deepEqual(mentionMatches('a', room), ['all', 'alpha-main']);
+  assert.deepEqual(mentionMatches('al', room), ['all', 'alpha-main']);
+  assert.deepEqual(mentionMatches('AL', room), ['all', 'alpha-main']);
+  assert.deepEqual(mentionMatches('all', room), ['all']);
+  // Anything past the word, or not a prefix of it, hides it.
+  assert.deepEqual(mentionMatches('alp', room), ['alpha-main']);
+  assert.deepEqual(mentionMatches('allx', room), []);
+  assert.deepEqual(mentionMatches('b', room), ['beta-main']);
+});
+
+test('`all` counts against the limit', () => {
+  const names = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9'];
+  const room = { members: names.map((name) => member({ name, tmuxSession: `s-${name}`, paneId: '' })) };
+  const out = mentionMatches('', room);
+  assert.equal(out.length, 8, 'the default limit of 8 includes `all`');
+  assert.deepEqual(out, ['all', ...names.slice(0, 7)]);
+  assert.deepEqual(mentionMatches('', room, 1), ['all']);
+  assert.deepEqual(mentionMatches('', room, 0), []);
+});
+
+test('a member labelled `all` is the same token and is not listed twice', () => {
+  const room = { members: [member({ name: 'all', tmuxSession: 's-all' }), member({ name: 'beta-main', tmuxSession: 's-beta' })] };
+  assert.deepEqual(mentionMatches('', room), ['all', 'beta-main']);
+  assert.deepEqual(mentionMatches('al', room), ['all']);
+  // And what the one row inserts, the server reads as `@all` — never as that member alone.
+  const { value } = insertMention('@al', 0, 3, 'all');
+  assert.equal(value, '@all ');
+  assert.deepEqual(addressing(value, room.members), { to: [], all: true });
+});
+
+test('`all` is the server’s own spelling, imported, and reads as everyone', () => {
+  // One spelling (docs/traps/one-spelling.md): the server re-exports the web leaf's value
+  // rather than writing its own, so the two cannot be told apart.
+  assert.equal(SERVER_ALL, ALL_MENTION);
+  const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../server/rooms-line.js'), 'utf8');
+  assert.match(src, /import \{ ALL_MENTION \} from '\.\.\/web\/mention-all\.js';/);
+  assert.ok(!/ALL_MENTION\s*=/.test(src), 'server/rooms-line.js must not spell the word itself');
+  for (const f of [mentionMatches, mentionHint]) {
+    assert.ok(!/['"`]all['"`]/.test(String(f)), `${f.name} must not spell the word itself`);
+  }
+  assert.equal(mentionHint(ALL_MENTION), ALL_MENTION_HINT);
+  assert.equal(ALL_MENTION_HINT, 'everyone');
+  assert.equal(mentionHint('beta-main'), '');
 });
 
 test('choosing a name replaces the half-typed token and leaves one space behind it', () => {

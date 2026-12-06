@@ -226,6 +226,7 @@ import {
   memberName,
   memberRow,
   narrowedNames,
+  mentionHint,
   mentionMatches,
   mentionQuery,
   roomKeepAwake,
@@ -11449,6 +11450,13 @@ function createPane(slot, host) {
         row.type = 'button';
         row.className = `group-mention-row${i === open.index ? ' is-on' : ''}`;
         row.textContent = name;
+        const hint = mentionHint(name);
+        if (hint) {
+          const h = document.createElement('span');
+          h.className = 'group-mention-hint';
+          h.textContent = ` — ${hint}`;
+          row.append(h);
+        }
         // The name travels on the node, never the index: the room's membership can change
         // between this paint and the click, and a position would then choose whoever moved
         // into that slot. `mousedown` is prevented so focus never leaves the textarea.
