@@ -1,22 +1,22 @@
 /**
- * The Handover button's driver: one press asks a session for a handover note, saves it,
- * `/clear`s the session and tells the fresh one to read the note. The decisions are
- * `web/handover-phase.js` (pure, shared with the button); this file is the I/O around them.
+ * The Handover button's driver: one press asks a session to write a handover note to a file
+ * the panel names, `/clear`s it once the file holds the note, and points the fresh session at
+ * the file in one short line. The decisions are `web/handover-phase.js` (pure, shared with
+ * the button); this file is the I/O around them. The folder is `handoversDir` and the grant
+ * that lets a session use it without a box is `handoverRules`, both in `team.js`.
  *
  * **On the server, not in the browser**, for the reason `POST /send` gives about v1's queue:
  * a sequence the browser drove would die with the tab, and this one has a `/clear` in the
- * middle of it — a tab closed between the `/clear` and the resume message leaves a fresh
- * session that never hears about its note. Here it runs off the roster's own `tick`, every
- * client sees the same phase (a `handovers` sibling on the roster frame, never a field on a
- * row), and a press on one device can be cancelled from another. In memory only: a panel
- * restart forgets a handover in flight, and the worst that leaves is a saved note nobody
- * was told about.
+ * middle of it — a tab closed between the `/clear` and the resume line leaves a fresh session
+ * that never hears about its note. Here it runs off the roster's own `tick`, every client sees
+ * the same phase (a `handovers` sibling on the roster frame, never a field on a row), and a
+ * press on one device can be cancelled from another. In memory only: a panel restart forgets
+ * a handover in flight, and the worst that leaves is a note on disk nobody was pointed at.
  *
  * Everything it types goes through `send` — `sendOrHold` in `index.js` — so it claims the
  * pane first and queues when the pane cannot hear it, exactly as anything typed does.
  */
 
-import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -31,9 +31,7 @@ import {
   stepHandover,
 } from '../web/handover-phase.js';
 import { CLEAR_COMMAND } from '../web/clear-phase.js';
-
-/** Where notes live, under the state dir — never in a repo. */
-export const HANDOVERS_DIR = 'handovers';
+import { handoversDir } from './team.js';
 
 /** A tmux session name as one safe path segment. */
 export const safeSegment = (name) => String(name || 'session').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+/, '') || 'session';
@@ -42,7 +40,17 @@ export const safeSegment = (name) => String(name || 'session').replace(/[^A-Za-z
 export const stamp = (now) => new Date(now).toISOString().replace(/[:.]/g, '-');
 
 /** `<stateDir>/handovers/<name>/<stamp>.md` */
-export const notePath = (stateDir, name, now) => path.join(stateDir, HANDOVERS_DIR, safeSegment(name), `${stamp(now)}.md`);
+export const notePath = (stateDir, name, now) => path.join(handoversDir(stateDir), safeSegment(name), `${stamp(now)}.md`);
+
+/** The note's size, 0 when it is not there (or not a file). */
+async function sizeOf(file) {
+  try {
+    const st = await fsp.stat(file);
+    return st.isFile() ? st.size : 0;
+  } catch {
+    return 0;
+  }
+}
 
 export class HandoverRunner {
   /**
@@ -100,12 +108,13 @@ export class HandoverRunner {
       throw err;
     }
     const now = this.now();
-    const nonce = crypto.randomBytes(3).toString('hex');
     const file = notePath(this.stateDir, session.tmuxSession, now);
     this.busy.add(paneId);
     try {
-      const result = await this.send(session, handoverRequest(nonce));
-      const rec = startHandover(session, { nonce, file, now, itemId: result?.queued ? result.item?.id ?? null : null });
+      // The folder exists before the request does, so the session's Write never has to make it.
+      await fsp.mkdir(path.dirname(file), { recursive: true });
+      const result = await this.send(session, handoverRequest(file));
+      const rec = startHandover(session, { file, now, itemId: result?.queued ? result.item?.id ?? null : null });
       this.#set(paneId, rec);
       return handoverWire(rec);
     } finally {
@@ -116,7 +125,7 @@ export class HandoverRunner {
   /**
    * A press while one runs. Takes back anything of ours still queued — above all a queued
    * `/clear` — and forgets the record. A request already typed cannot be un-typed: the
-   * session will still answer it, and nothing more happens.
+   * session will still write its note, and nothing more happens.
    */
   cancel(paneId) {
     const rec = this.recs.get(paneId);
@@ -145,14 +154,16 @@ export class HandoverRunner {
     this.busy.add(paneId);
     try {
       const now = this.now();
-      const messages = rec.phase === 'asking' && session ? await this.readMessages(session).catch(() => []) : [];
+      const asking = rec.phase === 'asking' && session;
+      const noteBytes = asking ? await sizeOf(rec.file) : 0;
+      const messages = asking ? await this.readMessages(session).catch(() => []) : [];
       const queuedIds = (this.queued(paneId) || []).map((i) => i.id);
-      const { rec: next, act } = stepHandover(rec, session, { messages, queuedIds, now });
-      // A cancel landed while the transcript was being read: it wins.
+      const { rec: next, act } = stepHandover(rec, session, { noteBytes, messages, queuedIds, now });
+      // A cancel landed while the disk was being read: it wins.
       if (this.recs.get(paneId) !== rec) return;
       if (act?.type === 'drop') return this.#set(paneId, null);
       let after = next;
-      if (act?.type === 'save') after = await this.#saveAndClear(next, session, act.note, rec);
+      if (act?.type === 'clear') after = await this.#clear(next, session);
       else if (act?.type === 'resume') after = await this.#resume(next, session);
       // Cancelled while that was in flight: the cancel already took back what it could.
       if (this.recs.get(paneId) !== rec) return;
@@ -165,26 +176,18 @@ export class HandoverRunner {
     }
   }
 
-  /** The one door to `/clear`: a note on disk with bytes in it, or no `/clear`. */
-  async #saveAndClear(rec, session, note, held) {
-    const now = this.now();
-    try {
-      await fsp.mkdir(path.dirname(rec.file), { recursive: true });
-      await fsp.writeFile(rec.file, `${note}\n`, { flag: 'wx' });
-      const { size } = await fsp.stat(rec.file);
-      if (!(size > 0)) throw new Error('the saved note is empty');
-    } catch (err) {
-      return failHandover(rec, `Could not save the note (${err.message}) — nothing was cleared.`, now);
+  /** The one door to `/clear`: the note on disk with bytes in it, read again now, or no `/clear`. */
+  async #clear(rec, session) {
+    if (!((await sizeOf(rec.file)) > 0)) {
+      return failHandover(rec, 'The note file is missing or empty — nothing was cleared.', this.now());
     }
-    if (this.recs.get(rec.paneId) !== held) return null; // cancelled mid-write: no /clear
     const result = await this.send(session, CLEAR_COMMAND);
     return clearedHandover(rec, { now: this.now(), itemId: result?.queued ? result.item?.id ?? null : null });
   }
 
-  /** What the fresh session gets is what is on disk, read back now. */
+  /** One short line. The note stays on disk; the fresh session opens it. */
   async #resume(rec, session) {
-    const note = await fsp.readFile(rec.file, 'utf8');
-    const result = await this.send(session, resumeMessage(rec.file, note));
+    const result = await this.send(session, resumeMessage(rec.file));
     return resumedHandover(rec, { now: this.now(), itemId: result?.queued ? result.item?.id ?? null : null });
   }
 }

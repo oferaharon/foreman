@@ -379,6 +379,28 @@ export function normalizeReviewPaths(list) {
  *  day one of them silently stops working. */
 export const pathRule = (tool, abs) => `${tool}(//${String(abs).replace(/^\/+/, '')}/**)`;
 
+/** Where the Handover button's notes live: `<stateDir>/handovers/<session>/<stamp>.md`. */
+export const handoversDir = (stateDir = STATE_DIR) => path.join(stateDir, 'handovers');
+
+/**
+ * Read and write on the handover folder — and nothing else — for every session the panel
+ * launches: the lead, both kinds of worker, and a plain session. The Handover button asks a
+ * session to write its note there and the fresh one after `/clear` to read it, and in default
+ * mode both raise a box without this (measured, `docs/traps/sending.md`). `Edit` covers
+ * every file-editing tool and `Write(path)` matches nothing (`pathRule`'s note); `Read` is
+ * its own rule. A subfolder of the state dir, never the state dir: deny beats allow, and the
+ * folder sits beside `teams/`, `worktrees/` and the settings files rather than above them,
+ * so no existing deny covers it and it covers nothing anyone denies.
+ *
+ * Read at launch, like the rest of a role's settings: a session launched before this rule
+ * existed does not have it until it is relaunched — a rewritten `--settings` file is not
+ * re-read by a running session (measured on v2.1.337).
+ */
+export const handoverRules = (stateDir = STATE_DIR) => {
+  const dir = handoversDir(stateDir);
+  return [pathRule('Edit', dir), pathRule('Read', dir)];
+};
+
 /**
  * What `leadMerges` allows, per forge — and the three cases are not the same *kind* of
  * rule, which is the whole reason this is a function rather than a constant.
@@ -470,6 +492,8 @@ export function leadSettings({ repo, dir, leadMerges = false, forge = null, proj
         'Bash(gh release create:*)',
         // Skips the auto-mode classifier for every `foreman` tool call. See the doc comment.
         'mcp__foreman',
+        // The Handover button's folder, read and write — `handoverRules` above.
+        ...handoverRules(),
         // The repo's own project servers this lead was actually handed — never the team's
         // list as such: a name that was skipped at launch gets no rule, because a rule for a
         // server that is not there is a rule waiting for whatever later takes its name.

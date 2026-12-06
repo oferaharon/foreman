@@ -727,9 +727,10 @@ planner; `server/project-mcp.js`), and `--settings` for the permission stance. N
 edited for a session to take part, which is deliberate: a role declared in the folder is
 a role handed to every *ordinary* session opened there. **Every role now carries a
 `--settings` file, including a standalone** (`session-settings.json`,
-`server/session-launch.js`) — the one thing in it is an allow rule for the panel's own
-`foreman` tools, spelled `mcp__foreman`, the bare whole-server form. See the classifier
-trap below for why. **And every role but a worker carries `--model <launchModel>`** — the
+`server/session-launch.js`) — an allow rule for the panel's own `foreman` tools, spelled
+`mcp__foreman`, the bare whole-server form (see the classifier trap below for why), and,
+in every role's file, read and write on `<stateDir>/handovers/` and nothing else
+(`handoverRules`, `server/team.js`) so the Handover button's note never stops on a box. **And every role but a worker carries `--model <launchModel>`** — the
 panel's own launch model (`config.json`, a picker in the settings box, **Opus 5.5** by the
 maintainer's ruling of 2026-10-08), validated against `worker-models.js`; a worker's model
 is the lead's per-task call and is never doubled.

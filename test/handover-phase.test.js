@@ -5,23 +5,22 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   CLEAR_TIMEOUT_MS,
-  extractNote,
+  clearedHandover,
   FAILED_SHOW_MS,
   handoverRequest,
   handoverView,
   handoverWire,
   HANDOVER_WIDEST,
   HANDOVER_WORDS,
+  NO_GRANT,
   NOTE_TIMEOUT_MS,
-  noteEnd,
-  noteStart,
+  noteBoxed,
   RESUME_SHOW_MS,
+  resumedHandover,
   resumeMessage,
   SETTLE_GRACE_MS,
   startHandover,
   stepHandover,
-  clearedHandover,
-  resumedHandover,
 } from '../web/handover-phase.js';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -29,10 +28,11 @@ const read = (p) => fs.readFileSync(path.join(dir, '..', p), 'utf8');
 
 const T0 = Date.parse('2026-12-06T10:00:00Z');
 const iso = (ms) => new Date(ms).toISOString();
+const FILE = '/s/handovers/foreman-alpha/2026-12-06T10-00-00-000Z.md';
 const row = (over = {}) => ({
   id: 'sess-a',
   paneId: '%7',
-  tmuxSession: 'alpha',
+  tmuxSession: 'foreman-alpha',
   interactive: true,
   status: 'idle',
   prompt: null,
@@ -42,69 +42,48 @@ const row = (over = {}) => ({
   queued: [],
   ...over,
 });
-const NONCE = 'a1b2c3';
-const noteReply = (body, at = T0 + 20_000) => ({
-  kind: 'assistant',
-  ts: iso(at),
-  text: `Here it is.\n\n${noteStart(NONCE)}\n${body}\n${noteEnd(NONCE)}`,
-});
-const fresh = (over = {}) => startHandover(row(), { nonce: NONCE, file: '/s/handovers/alpha/x.md', now: T0, ...over });
+const fresh = (over = {}) => startHandover(row(), { file: FILE, now: T0, ...over });
 
-test('the request carries both markers and is one line', () => {
-  const text = handoverRequest(NONCE);
-  assert.ok(text.includes(noteStart(NONCE)) && text.includes(noteEnd(NONCE)));
+test('the request names the file, asks for the Write tool, and is one line', () => {
+  const text = handoverRequest(FILE);
+  assert.ok(text.includes(FILE));
+  assert.match(text, /Write tool/);
   assert.ok(!text.includes('\n'), 'one line, so the composer never folds it into a paste');
-  assert.ok(!/[<>]/.test(noteStart(NONCE) + noteEnd(NONCE)), 'no angle brackets — the transcript renders raw HTML');
-  const resume = resumeMessage('/s/handovers/alpha/x.md', '# Note\nnext\n');
-  assert.match(resume, /\/s\/handovers\/alpha\/x\.md/);
-  assert.ok(resume.endsWith('# Note\nnext'), 'the note itself, trimmed — no Read of a folder that prompts');
 });
 
-test('extractNote reads only between this nonce, from assistant text after the request', () => {
-  const msgs = [
-    { kind: 'user', ts: iso(T0), text: handoverRequest(NONCE) },
-    noteReply('## Doing\nthe thing'),
-  ];
-  assert.equal(extractNote(msgs, NONCE, T0), '## Doing\nthe thing');
-  assert.equal(extractNote(msgs, 'ffffff', T0), null, 'another handover’s markers do not count');
-  // The request itself (a user record) holds the markers inline — never a note.
-  assert.equal(extractNote([msgs[0]], NONCE, T0), null);
-  // A reply older than the request is somebody else's.
-  assert.equal(extractNote([noteReply('old', T0 - 60_000)], NONCE, T0), null);
-  // Empty between the markers is no note.
-  assert.equal(extractNote([noteReply('   \n  ')], NONCE, T0), null);
-  // Markers mentioned inline in narration are not lines.
-  assert.equal(
-    extractNote([{ kind: 'assistant', ts: iso(T0 + 1), text: `I will use ${noteStart(NONCE)} … ${noteEnd(NONCE)}` }], NONCE, T0),
-    null,
-  );
-  // Split across two text blocks still reads whole; the last pair wins.
-  const split = [
-    { kind: 'assistant', ts: iso(T0 + 1), text: `${noteStart(NONCE)}\nfirst draft\n${noteEnd(NONCE)}` },
-    { kind: 'assistant', ts: iso(T0 + 2), text: `${noteStart(NONCE)}\npart one` },
-    { kind: 'tool_use', ts: iso(T0 + 3) },
-    { kind: 'assistant', ts: iso(T0 + 4), text: `part two\n${noteEnd(NONCE)}` },
-  ];
-  assert.equal(extractNote(split, NONCE, T0), 'part one\npart two');
+test('the resume line points at the file and carries nothing of the note', () => {
+  const line = resumeMessage(FILE);
+  assert.ok(line.includes(FILE));
+  assert.ok(!line.includes('\n'));
+  assert.ok(line.length < FILE.length + 80, 'one short line');
 });
 
-test('a note that is only half-written is not a note', () => {
-  const half = [{ kind: 'assistant', ts: iso(T0 + 1), text: `${noteStart(NONCE)}\nstill going` }];
-  assert.equal(extractNote(half, NONCE, T0), null);
+test('noteBoxed knows the box asking to create this note, and only that one', () => {
+  // Shape from a real parse of the box (sandbox alpha, v2.1.337).
+  const box = {
+    title: 'Create file',
+    subject: '../../../../s/handovers/foreman-alpha/2026-12-06T10-00-00-000Z.md',
+    question: 'Do you want to create 2026-12-06T10-00-00-000Z.md?',
+  };
+  assert.equal(noteBoxed(row({ prompt: box }), FILE), true);
+  // The question alone is enough — a narrow pane can cut the subject.
+  assert.equal(noteBoxed(row({ prompt: { ...box, subject: '…' } }), FILE), true);
+  assert.equal(noteBoxed(row({ prompt: { title: 'Bash command', subject: 'npm test', question: 'Do you want to proceed?' } }), FILE), false);
+  assert.equal(noteBoxed(row(), FILE), false);
 });
 
-test('asking: the note and a settled pane ask for save, and nothing else does', () => {
+test('asking: a written file and a settled pane ask for clear, and nothing else does', () => {
   const rec = fresh();
-  // A stale idle beat with no reply yet: nothing.
+  // A stale idle beat with no file yet: nothing.
   assert.equal(stepHandover(rec, row(), { now: T0 + 2000 }).act, null);
-  // The note is there but the turn is still running: wait.
-  const msgs = [noteReply('the note')];
-  assert.equal(stepHandover(rec, row({ status: 'working' }), { messages: msgs, now: T0 + 21_000 }).act, null);
-  // Settled with the note: save.
-  const { act } = stepHandover(rec, row(), { messages: msgs, now: T0 + 22_000 });
-  assert.deepEqual(act, { type: 'save', note: 'the note' });
+  // Written, but the turn is still running: wait.
+  assert.equal(stepHandover(rec, row({ status: 'working' }), { noteBytes: 900, now: T0 + 21_000 }).act, null);
+  // Settled with the file: clear.
+  assert.deepEqual(stepHandover(rec, row(), { noteBytes: 900, now: T0 + 22_000 }).act, { type: 'clear' });
+  // An empty file is no note.
+  assert.equal(stepHandover(rec, row(), { noteBytes: 0, now: T0 + 22_000 }).act, null);
   // Something of ours still queued behind it is not settled.
-  assert.equal(stepHandover(rec, row({ queued: [{ id: 'q' }] }), { messages: msgs, now: T0 + 22_000 }).act, null);
+  assert.equal(stepHandover(rec, row({ queued: [{ id: 'q' }] }), { noteBytes: 900, now: T0 + 22_000 }).act, null);
 });
 
 test('asking: our request still queued runs no clock and judges nothing', () => {
@@ -116,14 +95,13 @@ test('asking: our request still queued runs no clock and judges nothing', () => 
   });
   assert.equal(out.rec.phase, 'asking');
   assert.equal(out.act, null);
-  // Delivered: the clock starts at the beat it left the queue.
   const after = stepHandover(rec, row({ status: 'working' }), { queuedIds: [], now: T0 + 50_000 }).rec;
   assert.equal(after.deliveredAt, T0 + 50_000);
   assert.equal(after.itemId, null);
 });
 
 for (const [box, value] of [
-  ['prompt', { kind: 'bash' }],
+  ['prompt', { title: 'Bash command', question: 'Do you want to proceed?' }],
   ['question', { question: 'which?' }],
   ['plan', { options: [] }],
   ['dialog', 'model'],
@@ -136,17 +114,23 @@ for (const [box, value] of [
   });
 }
 
+test('asking: the box asking to write the note itself stops it with the no-grant reason', () => {
+  const box = { title: 'Create file', question: 'Do you want to create 2026-12-06T10-00-00-000Z.md?' };
+  const out = stepHandover(fresh(), row({ status: 'needs-decision', prompt: box }), { now: T0 + 5000 });
+  assert.equal(out.rec.phase, 'failed');
+  assert.equal(out.rec.error, NO_GRANT);
+  assert.match(NO_GRANT, /relaunch/);
+});
+
 test('asking: a box with the note already written still stops it — never /clear past a box', () => {
-  const out = stepHandover(fresh(), row({ prompt: { kind: 'bash' } }), { messages: [noteReply('n')], now: T0 + 30_000 });
+  const out = stepHandover(fresh(), row({ prompt: { title: 'Bash command' } }), { noteBytes: 900, now: T0 + 30_000 });
   assert.equal(out.rec.phase, 'failed');
 });
 
 test('asking: a turn that ends without a note fails only after the grace, never on a stale idle', () => {
   let rec = fresh();
-  // Seen working.
   rec = stepHandover(rec, row({ status: 'working' }), { now: T0 + 2000 }).rec;
   assert.equal(rec.sawBusy, true);
-  // First settled beat: starts the grace.
   rec = stepHandover(rec, row(), { now: T0 + 10_000 }).rec;
   assert.equal(rec.phase, 'asking');
   assert.equal(rec.settledSince, T0 + 10_000);
@@ -158,7 +142,7 @@ test('asking: a turn that ends without a note fails only after the grace, never 
   assert.equal(rec.phase, 'asking');
   const out = stepHandover(rec, row(), { now: T0 + 14_000 + SETTLE_GRACE_MS });
   assert.equal(out.rec.phase, 'failed');
-  assert.match(out.rec.error, /without writing a note — nothing was cleared/);
+  assert.match(out.rec.error, /without writing the note — nothing was cleared/);
 
   // Never witnessed working and no reply: idle forever is not "finished" — only the timeout ends it.
   let idle = fresh();
@@ -183,7 +167,7 @@ test('asking: times out after delivery', () => {
 test('asking: a /clear typed elsewhere fails it; a pane-only id earning a real one does not', () => {
   const out = stepHandover(fresh(), row({ id: 'sess-b' }), { now: T0 + 2000 });
   assert.equal(out.rec.phase, 'failed');
-  const born = startHandover(row({ id: 'pane-7' }), { nonce: NONCE, file: 'f', now: T0 });
+  const born = startHandover(row({ id: 'pane-7' }), { file: FILE, now: T0 });
   const next = stepHandover(born, row({ id: 'sess-new', status: 'working' }), { now: T0 + 2000 }).rec;
   assert.equal(next.phase, 'asking');
   assert.equal(next.sessionId, 'sess-new');
@@ -200,8 +184,7 @@ test('clearing: a new id on the pane asks for resume; the old one waits, then ti
   assert.deepEqual(stepHandover(rec, row({ id: 'sess-fresh' }), { now: T0 + 32_000 }).act, { type: 'resume' });
   const late = stepHandover(rec, row(), { now: T0 + 30_000 + CLEAR_TIMEOUT_MS + 1 });
   assert.equal(late.rec.phase, 'failed');
-  assert.match(late.rec.error, /note is saved at/);
-  // A queued /clear runs no clock.
+  assert.match(late.rec.error, /note is at/);
   const queued = clearedHandover(fresh(), { now: T0, itemId: 'clr' });
   assert.equal(stepHandover(queued, row(), { queuedIds: ['clr'], now: T0 + CLEAR_TIMEOUT_MS * 3 }).rec.phase, 'clearing');
 });
@@ -238,7 +221,7 @@ test('the view: words per phase, press is a cancel while running, idle needs a p
   }
   const failed = handoverView({ phase: 'failed', error: 'Stopped: x.' }, row());
   assert.match(failed.title, /Stopped: x\. Press to try again\./);
-  assert.deepEqual(handoverWire({ phase: 'asking', file: 'f', error: null, nonce: 'n' }), { phase: 'asking', file: 'f', error: null });
+  assert.deepEqual(handoverWire({ phase: 'asking', file: 'f', error: null, sawBusy: true }), { phase: 'asking', file: 'f', error: null });
 });
 
 test('the widest word is the one held in the box', () => {

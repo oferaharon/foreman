@@ -3,13 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { HandoverRunner, notePath, safeSegment, HANDOVERS_DIR } from '../server/handover.js';
-import { noteEnd, noteStart, resumeMessage, SETTLE_GRACE_MS } from '../web/handover-phase.js';
+import { HandoverRunner, notePath, safeSegment } from '../server/handover.js';
+import { handoversDir } from '../server/team.js';
+import { NO_GRANT, resumeMessage, SETTLE_GRACE_MS } from '../web/handover-phase.js';
 
 /*
- * The runner against a real temp state dir — the note is a real file, because "never /clear
- * without a written note" is a claim about the disk — and a fake `send` that records what
- * would have been typed.
+ * The runner against a real temp state dir — "never /clear without a written note" is a
+ * claim about the disk, so the note is a real file the test writes the way the session
+ * would — and a fake `send` that records what would have been typed.
  */
 
 const T0 = Date.parse('2026-12-06T10:00:00Z');
@@ -64,29 +65,30 @@ function rig({ queueOn = () => false } = {}) {
   };
 }
 
-const nonceOf = (text) => /=== HANDOVER ([0-9a-f]+) ===/.exec(text)[1];
-
-test('one press: request → note saved → /clear → resume message, in that order', async () => {
+test('one press: request naming the file → note written → /clear → one short resume line', async () => {
   const r = rig();
   try {
     await r.runner.start(row());
-    assert.equal(r.sent.length, 1);
-    const nonce = nonceOf(r.sent[0]);
     const rec = r.runner.get('%7');
     assert.equal(rec.phase, 'asking');
-    assert.ok(rec.file.startsWith(path.join(r.stateDir, HANDOVERS_DIR, 'foreman-alpha') + path.sep));
-    assert.ok(rec.file.endsWith('.md'));
+    assert.ok(rec.file.startsWith(path.join(handoversDir(r.stateDir), 'foreman-alpha') + path.sep));
+    assert.ok(fs.statSync(path.dirname(rec.file)).isDirectory(), 'the folder exists before the request goes');
+    assert.equal(r.sent.length, 1);
+    assert.ok(r.sent[0].includes(rec.file), 'the request names the file');
 
-    // Working, no note: nothing typed.
+    // Working, no file: nothing typed.
     r.at(T0 + 4000);
     await r.runner.tick([row({ status: 'working' })]);
     assert.equal(r.sent.length, 1);
 
-    // Note written and the turn over.
-    r.say([{ kind: 'assistant', ts: iso(T0 + 9000), text: `${noteStart(nonce)}\n# Note\nnext: ship\n${noteEnd(nonce)}` }]);
+    // Written mid-turn: still nothing until the turn is over.
+    fs.writeFileSync(rec.file, '# Note\nnext: ship\n');
+    r.at(T0 + 6000);
+    await r.runner.tick([row({ status: 'working' })]);
+    assert.equal(r.sent.length, 1);
+
     r.at(T0 + 10_000);
     await r.runner.tick([row()]);
-    assert.equal(fs.readFileSync(rec.file, 'utf8'), '# Note\nnext: ship\n');
     assert.deepEqual(r.sent.slice(1), ['/clear']);
     assert.equal(r.runner.get('%7').phase, 'clearing');
 
@@ -96,53 +98,70 @@ test('one press: request → note saved → /clear → resume message, in that o
     assert.equal(r.sent.length, 2);
     r.at(T0 + 12_000);
     await r.runner.tick([row({ id: 'sess-fresh' })]);
-    assert.deepEqual(r.sent.slice(2), [resumeMessage(rec.file, '# Note\nnext: ship\n')]);
-    assert.match(r.sent[2], /next: ship$/);
+    assert.deepEqual(r.sent.slice(2), [resumeMessage(rec.file)]);
+    assert.ok(!r.sent[2].includes('next: ship'), 'never the note itself');
     assert.equal(r.runner.get('%7').phase, 'resuming');
 
     r.at(T0 + 60_000);
     await r.runner.tick([row({ id: 'sess-fresh' })]);
     assert.equal(r.runner.get('%7'), null);
     assert.ok(r.changes >= 4);
+    assert.equal(fs.readFileSync(rec.file, 'utf8'), '# Note\nnext: ship\n', 'the panel never touches the note');
   } finally {
     r.cleanup();
   }
 });
 
-test('no note after the turn: fails, and /clear is never typed', async () => {
+test('no file after the turn: fails, and /clear is never typed', async () => {
   const r = rig();
   try {
     await r.runner.start(row());
     r.at(T0 + 2000);
     await r.runner.tick([row({ status: 'working' })]);
-    r.say([{ kind: 'assistant', ts: iso(T0 + 3000), text: 'Sure, here is a summary (no markers).' }]);
+    r.say([{ kind: 'assistant', ts: iso(T0 + 3000), text: 'Here is a summary instead of a file.' }]);
     r.at(T0 + 5000);
     await r.runner.tick([row()]);
     r.at(T0 + 5000 + SETTLE_GRACE_MS);
     await r.runner.tick([row()]);
     assert.equal(r.runner.get('%7').phase, 'failed');
     assert.ok(!r.sent.includes('/clear'));
-    assert.ok(!fs.existsSync(path.join(r.stateDir, HANDOVERS_DIR)), 'nothing written');
   } finally {
     r.cleanup();
   }
 });
 
-test('a note file that cannot be written means no /clear', async () => {
+test('an empty file is no note: no /clear', async () => {
   const r = rig();
   try {
     await r.runner.start(row());
-    const nonce = nonceOf(r.sent[0]);
-    // A file where the session's folder should be: mkdir fails.
-    fs.mkdirSync(path.join(r.stateDir, HANDOVERS_DIR), { recursive: true });
-    fs.writeFileSync(path.join(r.stateDir, HANDOVERS_DIR, 'foreman-alpha'), 'in the way');
-    r.say([{ kind: 'assistant', ts: iso(T0 + 1000), text: `${noteStart(nonce)}\nn\n${noteEnd(nonce)}` }]);
+    const { file } = r.runner.get('%7');
+    fs.writeFileSync(file, '');
     r.at(T0 + 2000);
-    await r.runner.tick([row()]);
+    await r.runner.tick([row({ status: 'working' })]);
+    for (let t = T0 + 4000; t <= T0 + 4000 + SETTLE_GRACE_MS; t += 2000) {
+      r.at(t);
+      await r.runner.tick([row()]);
+    }
+    assert.equal(r.runner.get('%7').phase, 'failed');
+    assert.ok(!r.sent.includes('/clear'));
+  } finally {
+    r.cleanup();
+  }
+});
+
+test('a session with no grant stops on its own note box, with the reason, and nothing is answered', async () => {
+  const r = rig();
+  try {
+    await r.runner.start(row());
+    const name = path.basename(r.runner.get('%7').file);
+    r.at(T0 + 3000);
+    await r.runner.tick([
+      row({ status: 'needs-decision', prompt: { title: 'Create file', question: `Do you want to create ${name}?` } }),
+    ]);
     const rec = r.runner.get('%7');
     assert.equal(rec.phase, 'failed');
-    assert.match(rec.error, /Could not save the note .* nothing was cleared/);
-    assert.ok(!r.sent.includes('/clear'));
+    assert.equal(rec.error, NO_GRANT);
+    assert.equal(r.sent.length, 1, 'nothing typed into the box');
   } finally {
     r.cleanup();
   }
@@ -165,8 +184,7 @@ test('cancel while /clear is queued takes the /clear back', async () => {
   const r = rig({ queueOn: (t) => t === '/clear' });
   try {
     await r.runner.start(row());
-    const nonce = nonceOf(r.sent[0]);
-    r.say([{ kind: 'assistant', ts: iso(T0 + 1000), text: `${noteStart(nonce)}\nn\n${noteEnd(nonce)}` }]);
+    fs.writeFileSync(r.runner.get('%7').file, 'n\n');
     r.at(T0 + 2000);
     await r.runner.tick([row()]);
     assert.equal(r.queue.get('%7').length, 1);
@@ -183,8 +201,9 @@ test('a second press while one runs is refused; a press on a failed one retries'
     await r.runner.start(row());
     await assert.rejects(r.runner.start(row()), /already running/);
     r.at(T0 + 1000);
-    await r.runner.tick([row({ prompt: { kind: 'bash' } })]);
+    await r.runner.tick([row({ prompt: { title: 'Bash command' } })]);
     assert.equal(r.runner.get('%7').phase, 'failed');
+    r.at(T0 + 2000);
     await r.runner.start(row());
     assert.equal(r.runner.get('%7').phase, 'asking');
     assert.equal(r.sent.length, 2);
@@ -203,7 +222,7 @@ test('a session showing a box cannot start one', async () => {
   }
 });
 
-test('paths: one segment per session name, sortable stamp, under the state dir', () => {
+test('paths: one segment per session name, sortable stamp, under the handover folder', () => {
   assert.equal(safeSegment('foreman-alpha'), 'foreman-alpha');
   assert.equal(safeSegment('../../etc'), 'etc');
   assert.equal(safeSegment('a b/c'), 'a-b-c');

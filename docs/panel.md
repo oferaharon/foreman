@@ -975,22 +975,23 @@ reload also resets it, since the phase is held in the page only. The button keep
 ### Handing over before a clear
 
 **Handover**, left of clear, is the same ritual with a memory, in one press and no further
-input. It asks the session for a handover note — what it was doing, decisions, open items
-and asks, the next step, where its durable files are — written as its **final reply**
-between two marker lines; the panel saves that note to
-`<stateDir>/handovers/<session name>/<timestamp>.md`, types `/clear` only once that file
-exists with something in it, and when the pane shows a new session id types the note
-itself, with its path, into the fresh conversation. The button reads **writing note…**,
-**clearing…**, **resuming…**, then **handover** again; pressing it mid-way cancels, and takes
-back anything of its own still queued (a queued `/clear` included). It stops and says so —
-**handover ✕**, with the reason on hover, and a press to retry — when a permission,
-question, plan or dialog box appears after the request, when the turn ends without a note,
-or after 15 minutes; none of those ever types `/clear`. The sequence runs in the server, so
-closing the tab does not strand it and every window shows the same phase; a panel restart
-forgets one in flight. Desktop only — the phone has no clear button either.
+input. It asks the session to write a handover note — what it was doing, decisions, open
+items and asks, the next step, where its durable files are — to
+`<stateDir>/handovers/<session name>/<timestamp>.md`; types `/clear` only once that file
+exists with something in it and the turn is over; and when the pane shows a new session id
+types one short line telling the fresh conversation to read the note first. The note itself
+is never pasted. The button reads **writing note…**, **clearing…**, **resuming…**, then
+**handover** again; pressing it mid-way cancels, and takes back anything of its own still
+queued (a queued `/clear` included). It stops and says so — **handover ✕**, the reason on
+hover, a press to retry — when a permission, question, plan or dialog box appears after the
+request, when the turn ends without the file, or after 15 minutes; none of those ever types
+`/clear`. The sequence runs in the server, so closing the tab does not strand it and every
+window shows the same phase; a panel restart forgets one in flight. Desktop only — the phone
+has no clear button either.
 
-The session writes nothing to disk, and the fresh one opens nothing: in default permission
-mode a `Write` *or* a `Read` outside the session's own folder raises a box
+Every session the panel launches may read and write that folder without a box. One launched
+before that grant existed, or started outside the panel, gets a box asking to create the
+note; the button stops there and says to relaunch it
 ([sending.md](traps/sending.md#a-session-cannot-touch-the-state-dir-without-a-box)).
 
 ### Suggested prompts
