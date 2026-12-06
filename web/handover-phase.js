@@ -11,14 +11,14 @@
  *   clearing  → the reply carried a non-empty note, the panel saved it to
  *               `<stateDir>/handovers/<name>/<stamp>.md`, checked the file, and typed `/clear`.
  *   resuming  → the pane's session id changed (`/clear` mints a new one), and the panel typed
- *               "read your handover note at <path>" into the fresh session.
+ *               the saved note, with its path, into the fresh session.
  *
  * **The panel writes the file, not the session — measured.** A `Write` outside the session's
  * own folder raises a permission box in default mode (v2.1.337, sandbox `alpha`: "Do you want
  * to create new.md?"), so a note the session wrote under `~/.foreman/` would stop every
  * non-auto session on a box; a lead's settings only allow its team dir and a worker's allow
- * nothing outside its worktree. A `Read` of the same folder ran with no box, so the fresh
- * session can read what the panel saved.
+ * nothing outside its worktree. A `Read` of that folder prompts too, so the fresh session is
+ * handed the note's text rather than asked to open the file (`resumeMessage`).
  *
  * Four rules, and each one is the point.
  *
@@ -84,8 +84,14 @@ export function handoverRequest(nonce) {
   );
 }
 
-/** What the fresh session is told. */
-export const resumeMessage = (file) => `Read your handover note at ${file} and continue from it.`;
+/**
+ * What the fresh session is told: the note itself, with the path for the record. The note
+ * goes in the message rather than as "read <path>" because a `Read` outside the session's
+ * folder raises a permission box in default mode too (measured on the same bench), and a
+ * handover that ends on a box the maintainer has to answer is not one press.
+ */
+export const resumeMessage = (file, note) =>
+  `Your handover note from before the /clear is below (saved at ${file}). Continue from it.\n\n${String(note ?? '').trim()}`;
 
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -276,7 +282,7 @@ export function handoverView(wire, session) {
         title: `Note saved at ${wire.file} — /clear sent. Press to skip telling the fresh session about it`,
       };
     case 'resuming':
-      return { phase, word, disabled: false, title: `The fresh session was told to read ${wire.file}` };
+      return { phase, word, disabled: false, title: `The fresh session was handed the note saved at ${wire.file}` };
     case 'failed':
       return {
         phase,
@@ -289,7 +295,7 @@ export function handoverView(wire, session) {
         phase: 'idle',
         word,
         disabled: !canStart(session),
-        title: 'Handover: ask for a note, save it, /clear, then tell the fresh session to read it — one press',
+        title: 'Handover: ask for a note, save it, /clear, then hand the note to the fresh session — one press',
       };
   }
 }

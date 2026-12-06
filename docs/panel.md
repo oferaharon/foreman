@@ -958,7 +958,7 @@ keeps 8rem.
 
 ### Clearing a session
 
-The row above the box reads **clear · interrupt · open a Terminal**. **Clear** is the
+The row above the box reads **handover · clear · interrupt · open a Terminal**. **Clear** is the
 maintainer's two-step ritual as one button. The first press sends the prep message —
 *prepare to clear the session* by default, editable under *Clear button* in the panel's
 settings, per browser — through the normal send path, so a busy session queues it. The
@@ -971,6 +971,27 @@ types `/clear` through the same guarded path. There is no cancel. The new conver
 ends the phase, so the pane follows the rotation and the button reads **clear** again; a
 reload also resets it, since the phase is held in the page only. The button keeps
 `preparing…` in its box at all times, like interrupt keeps `interrupt`, so neither moves.
+
+### Handing over before a clear
+
+**Handover**, left of clear, is the same ritual with a memory, in one press and no further
+input. It asks the session for a handover note — what it was doing, decisions, open items
+and asks, the next step, where its durable files are — written as its **final reply**
+between two marker lines; the panel saves that note to
+`<stateDir>/handovers/<session name>/<timestamp>.md`, types `/clear` only once that file
+exists with something in it, and when the pane shows a new session id types the note
+itself, with its path, into the fresh conversation. The button reads **writing note…**,
+**clearing…**, **resuming…**, then **handover** again; pressing it mid-way cancels, and takes
+back anything of its own still queued (a queued `/clear` included). It stops and says so —
+**handover ✕**, with the reason on hover, and a press to retry — when a permission,
+question, plan or dialog box appears after the request, when the turn ends without a note,
+or after 15 minutes; none of those ever types `/clear`. The sequence runs in the server, so
+closing the tab does not strand it and every window shows the same phase; a panel restart
+forgets one in flight. Desktop only — the phone has no clear button either.
+
+The session writes nothing to disk, and the fresh one opens nothing: in default permission
+mode a `Write` *or* a `Read` outside the session's own folder raises a box
+([sending.md](traps/sending.md#a-session-cannot-touch-the-state-dir-without-a-box)).
 
 ### Suggested prompts
 

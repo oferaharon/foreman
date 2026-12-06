@@ -776,8 +776,8 @@ app.post('/api/sessions/:id/send', async (req, res) => {
 
 /*
  * The Handover button (`handover.js` drives, `web/handover-phase.js` decides). One press asks
- * the session for a note, saves it under `<stateDir>/handovers/`, types `/clear`, then tells
- * the fresh session to read it — every keystroke through `sendOrHold`, so it claims the pane
+ * the session for a note, saves it under `<stateDir>/handovers/`, types `/clear`, then hands
+ * the note to the fresh session — every keystroke through `sendOrHold`, so it claims the pane
  * and queues like anything typed. Driven off the roster's `tick`, so it outlives the tab.
  */
 const handovers = new HandoverRunner({

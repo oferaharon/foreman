@@ -55,7 +55,9 @@ test('the request carries both markers and is one line', () => {
   assert.ok(text.includes(noteStart(NONCE)) && text.includes(noteEnd(NONCE)));
   assert.ok(!text.includes('\n'), 'one line, so the composer never folds it into a paste');
   assert.ok(!/[<>]/.test(noteStart(NONCE) + noteEnd(NONCE)), 'no angle brackets — the transcript renders raw HTML');
-  assert.match(resumeMessage('/s/handovers/alpha/x.md'), /\/s\/handovers\/alpha\/x\.md/);
+  const resume = resumeMessage('/s/handovers/alpha/x.md', '# Note\nnext\n');
+  assert.match(resume, /\/s\/handovers\/alpha\/x\.md/);
+  assert.ok(resume.endsWith('# Note\nnext'), 'the note itself, trimmed — no Read of a folder that prompts');
 });
 
 test('extractNote reads only between this nonce, from assistant text after the request', () => {

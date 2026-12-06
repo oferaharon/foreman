@@ -112,3 +112,24 @@ deciding after the interrupt, which is what the freeze waits for. Hibernation's 
 messages are a different store (`takeHeld`) and are not frozen by anything here.
 
 *Guards:* `server/queue.js` (`freeze`, `due`, `urgent`) · `server/queue-flush.js` (`interruptPane`) · `POST /api/sessions/:id/key` · `mcp/foreman.js` (`worker_interrupt`, `worker_queue`).
+
+## A session cannot touch the state dir without a box
+
+**A session cannot write *or read* under `~/.foreman/` without a permission box, so the
+Handover button never asks it to — MEASURED on v2.1.337.** A plain session in the sandbox's
+`alpha`, `--permission-mode default`, asked to `Write` a note outside its folder drew *"Do you
+want to create new.md?"*; the fresh session after `/clear`, asked to `Read` the saved note,
+drew *"Read file … Do you want to proceed?"*. Auto mode let both through on the classifier's
+say-so, which is not something a button can count on. A lead's settings allow only its team
+dir and a worker's nothing outside its worktree, so the original design — "write your note
+to <path>", then "read your note at <path>" — would have stopped every non-auto session on
+a box twice. (An earlier probe looked as if the Read went through: it had been issued in
+parallel with the Write's box, and the Escape that answered the Write cancelled both.)
+
+So the session writes the note as its final reply between two marker lines carrying a nonce
+(`noteStart` / `noteEnd`, `web/handover-phase.js`), the panel saves it, and the resume
+message *is* the note. The markers are plain `===` lines because the transcript's markdown
+renderer passes raw HTML through, and anything in angle brackets would vanish from the view.
+
+*Guards:* `web/handover-phase.js` (`handoverRequest`, `extractNote`, `resumeMessage`) · `server/handover.js` (`HandoverRunner`).
+

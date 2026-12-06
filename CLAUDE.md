@@ -261,6 +261,8 @@ question box is `dialog` + `question`, not `needs-decision`.
   [→](docs/traps/sending.md#an-interrupt-fires-no-hook)
 - `server/queue.js` · `server/queue-flush.js` · `server/index.js` · `mcp/foreman.js` — **An interrupt freezes the queue, or the oldest waiting message beats its text.**
   [→](docs/traps/sending.md#an-interrupt-freezes-the-queue)
+- `server/handover.js` · `web/handover-phase.js` — **A session cannot write *or read* under `~/.foreman/` without a permission box…**
+  [→](docs/traps/sending.md#a-session-cannot-touch-the-state-dir-without-a-box)
 
 ### Files and images
 

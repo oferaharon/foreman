@@ -272,8 +272,12 @@ byte-identical to before the feature existed — checked by SHA-256 on the cropp
 screenshot region, not by eye, because "looks the same" is not evidence a selector still
 fires.
 
-The row now holds three buttons — **clear · interrupt · open a Terminal** — and each keeps
-interrupt's promise. Clear's word changes three ways, so `.clear-btn::before` holds
+The row now holds four buttons — **handover · clear · interrupt · open a Terminal** — and
+each keeps interrupt's promise. Handover's widest word is read from `data-widest`
+(`HANDOVER_WIDEST`), so it is spelled once; measured in headless Chrome against a scratch
+panel, interrupt's and clear's rects were identical to the subpixel across `handover` →
+`writing note…` → `clearing…` → `resuming…` → `handover`, at 1400 and 760 px wide. Its phase
+is the server's (`handovers` on the roster frame), never `composerSig`'s. Clear's word changes three ways, so `.clear-btn::before` holds
 `preparing…`, its widest, in the same grid cell as the live word; the Terminal copy is
 always present and only ever disabled, because a button appearing at the right end of a
 right-aligned row would push interrupt left. Measured on a scratch panel: interrupt's rect
@@ -282,7 +286,7 @@ and without a suggestion line, and with a Terminal attached and detached. Clear'
 held per pane in `clearRecs`, outside the rebuilt composer and outside `composerSig` —
 `composerSig`'s rule below, for the same reason.
 
-*Guards:* `web/app.js` (`renderMergeQueue`, `paintClearButton`) · `web/styles.css` (`.composer-above`, `.clear-btn`).
+*Guards:* `web/app.js` (`renderMergeQueue`, `paintClearButton`, `paintHandoverButton`) · `web/styles.css` (`.composer-above`, `.clear-btn`, `.handover-btn`).
 
 ## Cache a three-dot diff on both shas
 

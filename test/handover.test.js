@@ -96,7 +96,8 @@ test('one press: request → note saved → /clear → resume message, in that o
     assert.equal(r.sent.length, 2);
     r.at(T0 + 12_000);
     await r.runner.tick([row({ id: 'sess-fresh' })]);
-    assert.deepEqual(r.sent.slice(2), [resumeMessage(rec.file)]);
+    assert.deepEqual(r.sent.slice(2), [resumeMessage(rec.file, '# Note\nnext: ship\n')]);
+    assert.match(r.sent[2], /next: ship$/);
     assert.equal(r.runner.get('%7').phase, 'resuming');
 
     r.at(T0 + 60_000);

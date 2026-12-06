@@ -181,8 +181,10 @@ export class HandoverRunner {
     return clearedHandover(rec, { now: this.now(), itemId: result?.queued ? result.item?.id ?? null : null });
   }
 
+  /** What the fresh session gets is what is on disk, read back now. */
   async #resume(rec, session) {
-    const result = await this.send(session, resumeMessage(rec.file));
+    const note = await fsp.readFile(rec.file, 'utf8');
+    const result = await this.send(session, resumeMessage(rec.file, note));
     return resumedHandover(rec, { now: this.now(), itemId: result?.queued ? result.item?.id ?? null : null });
   }
 }
