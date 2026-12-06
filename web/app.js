@@ -16804,6 +16804,13 @@ function createPane(slot, host) {
     let clearBtn = null;
     let clearLabel = null;
     let termBtn = null;
+    /*
+     * Clear is hidden while Handover is on trial (the maintainer's call): the button is not
+     * built at all, so there is nothing for a `display` rule to beat `[hidden]` with. Set
+     * this to `true` to bring it back — `pressClear`, `paintClearButton`, `clear-phase.js` and
+     * the `clearPrep` pref are all still here, and Handover reuses the prep text.
+     */
+    const SHOW_CLEAR_BUTTON = false;
     if (s.interactive) {
       /*
        * Handover, immediately left of Clear: Clear's prep, `/clear` once answered, then
@@ -16829,13 +16836,15 @@ function createPane(slot, host) {
        * phase lives in `clearRecs`, outside this rebuilt tree and outside `composerSig`;
        * `paintClearButton` is the one place it is drawn.
        */
-      clearBtn = document.createElement('button');
-      clearBtn.className = 'ghost-btn clear-btn';
-      clearLabel = document.createElement('span');
-      clearLabel.className = 'ghost-btn-label';
-      clearBtn.append(clearLabel);
-      clearBtn.onclick = pressClear;
-      above.append(clearBtn);
+      if (SHOW_CLEAR_BUTTON) {
+        clearBtn = document.createElement('button');
+        clearBtn.className = 'ghost-btn clear-btn';
+        clearLabel = document.createElement('span');
+        clearLabel.className = 'ghost-btn-label';
+        clearBtn.append(clearLabel);
+        clearBtn.onclick = pressClear;
+        above.append(clearBtn);
+      }
 
       stop = document.createElement('button');
       stop.className = 'ghost-btn';
@@ -17522,8 +17531,8 @@ function createPane(slot, host) {
     // There is no `has-ghost` class any more and that is the point: the line shares the row
     // rather than changing its shape, so nothing above needed telling. The merge block still
     // carries its own, because it is still the one thing here that takes a whole line.
-    // Clear now stands left of interrupt, so the line goes in front of Clear.
-    const first = composerEl.clearBtn || stop;
+    // Clear (when shown) and Handover stand left of interrupt, so the line goes in front of them.
+    const first = composerEl.clearBtn || composerEl.handoverBtn || stop;
     if (first && first.parentNode === above) above.insertBefore(ghost, first);
     else above.append(ghost);
   }

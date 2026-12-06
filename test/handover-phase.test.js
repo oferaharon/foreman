@@ -130,6 +130,13 @@ test('nothing in the module sends: no timer, no fetch, no DOM, no fs', () => {
   }
 });
 
+test('Clear is off by one flag, and its code stays', () => {
+  const app = read('web/app.js');
+  assert.match(app, /const SHOW_CLEAR_BUTTON = false;/);
+  assert.match(app, /if \(SHOW_CLEAR_BUTTON\) \{\n\s+clearBtn = document\.createElement/);
+  assert.ok(app.includes('async function pressClear()') && app.includes('function paintClearButton()'));
+});
+
 test('the composer puts Handover left of Clear, outside composerSig, and sends Clear\'s own prep pref', () => {
   const app = read('web/app.js');
   const build = app.slice(app.indexOf('  function buildComposer(s) {'), app.indexOf('  function mountComposerGrips('));

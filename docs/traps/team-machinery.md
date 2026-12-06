@@ -285,6 +285,12 @@ and without a suggestion line, and with a Terminal attached and detached. Clear'
 held per pane in `clearRecs`, outside the rebuilt composer and outside `composerSig` —
 `composerSig`'s rule below, for the same reason.
 
+**Clear is currently not built** (`SHOW_CLEAR_BUTTON = false` in `buildComposer`, the
+maintainer's trial of Handover alone): there is no node to hide, so no `display` rule can
+beat `[hidden]`. Measured in headless Chrome on a scratch panel at 1400 and 760 px, interrupt
+sat at the same x with and without it and Handover took Clear's old slot. The suggestion line
+goes in front of whichever of Clear / Handover is first.
+
 *Guards:* `web/app.js` (`renderMergeQueue`, `paintClearButton`, `paintHandoverButton`) · `web/styles.css` (`.composer-above`, `.clear-btn`, `.handover-btn`).
 
 ## Cache a three-dot diff on both shas
