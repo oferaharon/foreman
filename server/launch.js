@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SESSION_PREFIX } from './config.js';
 import { TMUX_ENV, tmuxPath } from './tmux.js';
+import { ensureTmuxServer } from './tmux-server.js';
 import { DEFAULT_CONFIG_DIR, bypassConfirmProblem, checkedLaunchDir, launchConfigDir } from './account.js';
 
 const run = promisify(execFile);
@@ -487,6 +488,11 @@ export async function createSession({
   //     `--name "<repo>-<branch>"`. Exec the binary and the session is unnamed everywhere.
   //   • the flag composes with the wrapper's own arguments, since it forwards "$@".
   const cmd = claudeCommand({ skipPermissions, resume, extraArgs, configDir: account });
+  // The one place the panel can start a tmux server, so the one place that must not when
+  // the tmux LaunchAgent exists: a server forked from here inherits this node process as its
+  // macOS "responsible process" and loses Local Network access when the panel restarts.
+  // `tmux-server.js` has the measurement; it kicks the job and waits, or throws.
+  await ensureTmuxServer();
   await tmux([
     'new-session', '-d', '-s', name, '-c', dir,
     '-x', '220', '-y', '50',

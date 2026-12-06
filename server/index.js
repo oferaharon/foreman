@@ -176,6 +176,7 @@ import {
 } from './session-launch.js';
 import { saveUpload, resolveImage, pruneImages } from './uploads.js';
 import { rotateLogs, rotationLines, LOG_OUT, LOG_ERR } from './logs.js';
+import { tmuxServerLine } from './tmux-server.js';
 import { FORMULA, panelIsHomebrew } from './homebrew.js';
 import { listCommands } from './commands.js';
 import { readPlanFile } from './plan-file.js';
@@ -7197,6 +7198,13 @@ server.listen(PORT, HOST, () => {
   // if launchd were the one starting this.
   console.log(`Logs: ${LOG_OUT}`);
   console.log(`      ${LOG_ERR}`);
+
+  // Who owns the tmux server. Async, so it lands a beat after the block — that is fine for
+  // a line whose job is to be found in the log the day somebody's `git` to the LAN fails:
+  // a server that is not the tmux job's is that machine (`tmux-server.js`).
+  tmuxServerLine()
+    .then((r) => r && (r.warn ? console.warn(r.line) : console.log(r.line)))
+    .catch(() => {});
 
   // What the boot did to its own logs, in the same breath as `Triggers:` below and for
   // the same reason: the state of the environment, at the one moment somebody is reading
