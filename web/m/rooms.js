@@ -107,6 +107,7 @@ import {
   memberKey,
   memberName,
   memberRow,
+  mentionHint,
   mentionMatches,
   narrowedNames,
   mentionQuery,
@@ -1208,6 +1209,13 @@ function paintMention() {
     row.type = 'button';
     row.className = `m-room-mention-row${i === mention.index ? ' is-on' : ''}`;
     row.textContent = name;
+    const hint = mentionHint(name);
+    if (hint) {
+      const h = document.createElement('span');
+      h.className = 'm-room-mention-hint';
+      h.textContent = ` — ${hint}`;
+      row.append(h);
+    }
     // The name travels on the node, never the index: a room's membership can change between
     // this paint and the tap, and a position would then choose whoever moved into that slot.
     row.dataset.name = name;

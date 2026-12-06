@@ -258,7 +258,9 @@ What reasoning gets wrong about it, and every one of these is load-bearing:
 - **One parse, one decision.** `addressing` in `server/rooms-line.js` is the only reader of
   what counts as a mention, `@all` included, and `deliveryFor` the only decision built on it;
   `mentionsIn` is `addressing(...).to`. A second spelling of `@all` — in the browser, in the
-  MCP process — would be a room where one side thinks a post went to everyone.
+  MCP process — would be a room where one side thinks a post went to everyone. The composer's
+  `@` menu offers `all` as its first row, and the word comes from `web/mention-all.js`, which
+  the parse imports too — the menu suggests it, the parse alone decides what it means.
 - **`all` is a word of the parse, never a member.** A member whose stored label is literally
   `all` cannot be named alone; `@all` means everyone even then. Longest-first is what keeps
   `@all-hands` a member and not `@all`.

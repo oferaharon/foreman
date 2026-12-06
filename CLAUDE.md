@@ -566,7 +566,7 @@ question box is `dialog` + `question`, not `needs-decision`.
 
 ### One spelling
 
-- `server/launch.js` · `server/logs.js` · `package.json` · `scripts/backup-state.sh` · `server/normalize.js` · `server/outputs.js` · `server/rooms-line.js` · `web/rooms-pane.js` · `mcp/foreman.js` · `web/prefs.js` · `web/group-hue.js` · `web/tokens.css` · `server/room-header.js` · `web/hibernate-choices.js` — **Two spellings of one contract agree the day they are written and diverge silently afterwards.**
+- `server/launch.js` · `server/logs.js` · `package.json` · `scripts/backup-state.sh` · `server/normalize.js` · `server/outputs.js` · `server/rooms-line.js` · `web/rooms-pane.js` · `mcp/foreman.js` · `web/prefs.js` · `web/group-hue.js` · `web/tokens.css` · `server/room-header.js` · `web/hibernate-choices.js` · `web/mention-all.js` — **Two spellings of one contract agree the day they are written and diverge silently afterwards.**
   [→](docs/traps/one-spelling.md)
 
 ---

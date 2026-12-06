@@ -95,3 +95,12 @@ edit; read them all only if you are about to add a second reader of something.
   the second literal as the thing to refuse before a line was written, which makes it the one
   instance here that was not paid for first.
   [launch#the-hibernation-choices-are-spelled-once](launch.md#the-hibernation-choices-are-spelled-once)
+
+- **`@all`, the parse's word and the menu's first row.** `web/mention-all.js` (`ALL_MENTION`)
+  is a leaf under `web/` that `server/rooms-line.js` imports for `addressing` and that
+  `web/rooms-pane.js` imports for `mentionMatches` — so the composer's `@` menu, desktop and
+  phone, can never offer a spelling the server has stopped reading as "every other member".
+  It used to live only in `server/rooms-line.js`, which was fine while the browser never
+  offered it; the day the menu did, the leaf replaced the second literal before it was
+  written. `test/rooms-pane.test.js` pins the server's export to the leaf's value and holds
+  both readers to never spelling the word themselves.

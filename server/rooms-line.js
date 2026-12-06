@@ -2,6 +2,7 @@ import { assertClean, assertSendableBody, prefixFor, quoteBody } from './envelop
 import { FALLBACK as HUMAN_FALLBACK } from './human-name.js';
 import { participant } from './observe.js';
 import { humanHead, peerHead } from './room-header.js';
+import { ALL_MENTION } from '../web/mention-all.js';
 
 /**
  * Group rooms, part two: **which live session a stored member is**, and **what that
@@ -319,9 +320,11 @@ const NAME_TAIL = /[A-Za-z0-9_-]/;
 
 /**
  * The word that means every other member. A word of the parse, never a member: see part
- * three of the header for why a member labelled `all` cannot be named alone.
+ * three of the header for why a member labelled `all` cannot be named alone. Spelled once in
+ * `web/mention-all.js`, because the composer's `@` menu offers it too and `web/` cannot
+ * import `server/`; re-exported here so this module stays its home for every server reader.
  */
-export const ALL_MENTION = 'all';
+export { ALL_MENTION };
 
 /**
  * Who this post names — **the one parse** of what counts as a mention, `@all` included.

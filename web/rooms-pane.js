@@ -58,6 +58,7 @@
  * against one set of names anyway.
  */
 
+import { ALL_MENTION, ALL_MENTION_HINT } from './mention-all.js';
 import { orderForHere, roomParticipants, rowName } from './rooms-create.js';
 
 /** A trimmed string, or `''` — the shape every id comparison below wants. `server/rooms.js`
@@ -510,8 +511,16 @@ export function mentionQuery(value = '', caret = 0) {
 export function mentionMatches(query = '', room = null, limit = 8) {
   const q = String(query ?? '').trim().toLowerCase();
   const names = (Array.isArray(room?.members) ? room.members : []).map(mentionable).filter(Boolean);
-  const seen = new Set();
+  // A room with nobody mentionable in it offers nothing, `@all` included: "everyone" of nobody
+  // is not a choice worth a menu.
+  if (!names.length) return [];
+  // `@all` first — the server's own word, imported, so the menu can never offer a spelling
+  // the parse has stopped reading. A member literally labelled with the word is that token and
+  // cannot be named alone (the server drops it from the labels), so it is not listed twice.
+  const seen = new Set([ALL_MENTION]);
   const out = [];
+  if (ALL_MENTION.startsWith(q) && limit > 0) out.push(ALL_MENTION);
+  if (out.length >= limit) return out;
   for (const n of names) {
     if (seen.has(n)) continue;
     seen.add(n);
@@ -521,6 +530,13 @@ export function mentionMatches(query = '', room = null, limit = 8) {
   }
   return out;
 }
+
+/**
+ * The quiet hint a menu row carries beside its name, or `''` — `everyone` beside `all`, so the
+ * word reads as the whole room rather than as a member who happens to be called that. One
+ * answer for the desktop pane and the phone, which both draw the menu.
+ */
+export const mentionHint = (name) => (name === ALL_MENTION ? ALL_MENTION_HINT : '');
 
 /**
  * Put one name in, replacing the half-typed token under the caret.
