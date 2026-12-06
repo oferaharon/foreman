@@ -152,6 +152,7 @@ import {
 } from './rooms-line.js';
 import { Observer, isPeerPrompt, participant } from './observe.js';
 import { readTail } from './transcript.js';
+import { HandoverRunner } from './handover.js';
 import { HibernateStore, HIBERNATE_CHOICES } from './hibernate.js';
 import { Hibernator } from './hibernate-loop.js';
 import { asleepItems, drawnPinnedNames, sleeperAnchors } from '../web/asleep.js';
@@ -771,6 +772,45 @@ app.post('/api/sessions/:id/send', async (req, res) => {
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }
+});
+
+/*
+ * The Handover button (`handover.js` drives, `web/handover-phase.js` decides): Clear's prep
+ * message, `/clear` once it is answered, then "welcome back" — every keystroke through
+ * `sendOrHold`. Driven off the roster's `tick`, so it outlives the tab.
+ */
+const handovers = new HandoverRunner({
+  send: (session, text) => sendOrHold(session, text),
+  queued: (paneId) => queue.list(paneId),
+  unqueue: (paneId, itemId) => queue.remove(paneId, itemId),
+  readMessages: async (session) => (session.transcriptPath ? (await readTail(session.transcriptPath, 100)).messages : []),
+  onChange: () => broadcastRoster(),
+});
+registry.on('tick', (sessions) => {
+  handovers.tick(sessions).catch((err) => console.error('[handover]', err.message));
+});
+
+/** Start a handover on this session's pane, or retry one that failed. `text` is the browser's
+ *  `clearPrep` — Clear's own prep message; blank means Clear's default. */
+app.post('/api/sessions/:id/handover', async (req, res) => {
+  const session = registry.get(req.params.id);
+  if (!session) return res.status(404).json({ error: 'Unknown session.' });
+  if (!session.paneId) return res.status(409).json({ error: 'This session is read-only — it has no tmux pane.' });
+  try {
+    const handover = await handovers.start(session, req.body?.text);
+    res.json({ ok: true, handover });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+/** Cancel the handover running on this session's pane. Nothing already typed is taken back. */
+app.delete('/api/sessions/:id/handover', (req, res) => {
+  const session = registry.get(req.params.id);
+  if (!session?.paneId) return res.status(404).json({ error: 'Unknown or read-only session.' });
+  const cancelled = handovers.cancel(session.paneId);
+  registry.refresh().catch(() => {});
+  res.json({ ok: true, cancelled });
 });
 
 /** How many messages wait for a pane, and whether an interrupt froze them. */
@@ -6918,6 +6958,12 @@ function rosterFrame(sessions = registry.list()) {
      */
     asleep: hibernation.asleep().map((r) => ({ ...r, waiting: hibernation.heldCount(r.name) })),
     hibernation: { after: hibernateAfter, keepAwake: hibernation.keepAwake() },
+    /*
+     * The Handover button's phase per pane (`handover.js`), a sibling for `rateLimits`'
+     * reason: a field on a row would join `#diff`, and this moves on its own beat. From
+     * memory only; `{}` is the ordinary answer, so the client tests `'handovers' in msg`.
+     */
+    handovers: handovers.views(),
   };
 }
 

@@ -958,7 +958,7 @@ keeps 8rem.
 
 ### Clearing a session
 
-The row above the box reads **clear · interrupt · open a Terminal**. **Clear** is the
+The row above the box reads **handover · clear · interrupt · open a Terminal**. **Clear** is the
 maintainer's two-step ritual as one button. The first press sends the prep message —
 *prepare to clear the session* by default, editable under *Clear button* in the panel's
 settings, per browser — through the normal send path, so a busy session queues it. The
@@ -971,6 +971,18 @@ types `/clear` through the same guarded path. There is no cancel. The new conver
 ends the phase, so the pane follows the rotation and the button reads **clear** again; a
 reload also resets it, since the phase is held in the page only. The button keeps
 `preparing…` in its box at all times, like interrupt keeps `interrupt`, so neither moves.
+
+### Handing over before a clear
+
+**Handover**, left of clear, is clear's two presses in one, plus a line after. It sends
+clear's own prep message (the same *Clear button* setting), waits for the session to answer
+and go idle exactly as clear's **clear now** does, types `/clear`, and when the fresh
+session is up types *welcome back*. Where the session keeps its handover is its own call.
+The button reads **preparing…**, **clearing…**, **resuming…**; a press mid-way cancels and
+takes back anything of its own still queued. A box, a cleared-elsewhere session or a
+15-minute wait stops it — **stopped**, the reason on hover — and nothing is cleared before
+the prep is answered. It runs in the server, so closing the tab does not strand it. Desktop
+only; the phone has no clear button.
 
 ### Suggested prompts
 
