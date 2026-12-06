@@ -40,8 +40,12 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { PORT, HOST, HOST_SOURCE, STATE_DIR, HOME, CONFIG_FILE, TRIGGER_TOKEN_FILE, readTokenFile, resolveStateDir } from './config.js';
 import { DEFAULT_BIND_HOST } from './settings-file.js';
-import { AGENT_LABEL as LABEL, DEFAULT_AGENT_LABEL, LOG_DIR, DEFAULT_LOG_DIR, LOG_OUT, LOG_ERR } from './logs.js';
+import {
+  AGENT_LABEL as LABEL, DEFAULT_AGENT_LABEL, LOG_DIR, DEFAULT_LOG_DIR, LOG_OUT, LOG_ERR, TMUX_AGENT_LABEL, TMUX_LOG,
+} from './logs.js';
 import { NODE_BINARY } from './node-binary.js';
+import { TMUX_CANDIDATES, TMUX_LOCALE } from './tmux.js';
+import { tmuxJobProgram } from './tmux-server.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = path.join(REPO, 'server', 'index.js');
@@ -61,6 +65,10 @@ const PLIST_PATH = path.join(AGENTS_DIR, `${LABEL}.plist`);
 
 const DOMAIN = `gui/${process.getuid()}`;
 const SERVICE = `${DOMAIN}/${LABEL}`;
+
+/** The tmux server's own job — `tmux-server.js` says why it exists. */
+const TMUX_PLIST_PATH = path.join(AGENTS_DIR, `${TMUX_AGENT_LABEL}.plist`);
+const TMUX_SERVICE = `${DOMAIN}/${TMUX_AGENT_LABEL}`;
 
 /*
  * What `config.js` would resolve with no `$FOREMAN_STATE_DIR` set — which is what the job
@@ -145,6 +153,7 @@ export function jobEnvironment({
   stateDir = STATE_DIR,
   label = LABEL,
   logDir = LOG_DIR,
+  tmuxTmpdir = process.env.TMUX_TMPDIR,
 } = {}) {
   const env = {};
   if (host !== DEFAULT_BIND_HOST) env.FOREMAN_HOST = host;
@@ -173,7 +182,36 @@ export function jobEnvironment({
    * reach the job.
    */
   if (logDir !== DEFAULT_LOG_DIR) env.FOREMAN_LOG_DIR = logDir;
+  /*
+   * …and the tmux socket directory, by the same rule, now that a second job serves the
+   * socket the panel talks to. Unset on a real install (both fall through to `/tmp`); set
+   * only when the installer itself runs with a scratch one, and then the panel and the
+   * tmux job must agree on it or the panel kicks a job whose server it can never see.
+   */
+  if (tmuxTmpdir) env.TMUX_TMPDIR = tmuxTmpdir;
   return env;
+}
+
+/**
+ * The tmux job's environment — which is every session's, since a pane's environment
+ * starts from the server's. Today's panel-started server had the panel job's `PATH` and
+ * `LC_ALL` (`TMUX_ENV`), so this carries exactly those, and not the panel's `FOREMAN_*`
+ * keys, which no session reads and which used to leak into every scratch panel started from
+ * a pane. `LC_ALL` is load-bearing for the reason `TMUX_ENV` gives: without a UTF-8 locale
+ * `send-keys -l` mangles anything outside ASCII.
+ */
+export function tmuxJobEnvironment({ tmuxTmpdir = process.env.TMUX_TMPDIR } = {}) {
+  return { PATH: jobPath(), LC_ALL: TMUX_LOCALE, ...(tmuxTmpdir ? { TMUX_TMPDIR: tmuxTmpdir } : {}) };
+}
+
+/**
+ * The tmux binary the job runs: the first of `TMUX_CANDIDATES` that exists, **as spelled
+ * there** — `/opt/homebrew/bin/tmux` is Homebrew's stable link, so a `brew upgrade tmux`
+ * does not leave the plist naming a deleted Cellar path (the node-path incident in
+ * `node-binary.js`, one binary over). `null` when there is no tmux at a known path.
+ */
+export function stableTmuxBinary({ candidates = TMUX_CANDIDATES, exists = fs.existsSync } = {}) {
+  return candidates.find((p) => exists(p)) || null;
 }
 
 const escape = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -193,6 +231,55 @@ function plistValue(value, indent) {
     return `${pad}<dict>\n${rows}\n${pad}</dict>`;
   }
   return `${pad}<string>${escape(value)}</string>`;
+}
+
+function plistDocument(job, comment) {
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<!--',
+    ...comment,
+    '-->',
+    '<plist version="1.0">',
+    plistValue(job, 0),
+    '</plist>',
+    '',
+  ].join('\n');
+}
+
+/**
+ * The tmux server's job. Exported for `test/tmux-server.test.js`, which checks the shape
+ * that matters: an absolute tmux, `-D` behind the stand-down wrapper, and **no
+ * `server/index.js` anywhere in it**, so `legacyJobs` can never mistake it for an orphaned
+ * panel and boot it out — which would end every session on the machine.
+ */
+export function tmuxJob({ tmuxBinary, label = TMUX_AGENT_LABEL, log = TMUX_LOG, env = tmuxJobEnvironment() }) {
+  return {
+    Label: label,
+    ProgramArguments: tmuxJobProgram(tmuxBinary),
+    // Panes start in the server's working directory when nothing names one; the panel
+    // always passes `-c`, and a Terminal user's `tmux new` gets their home, as before.
+    WorkingDirectory: HOME,
+    EnvironmentVariables: env,
+    RunAtLoad: true,
+    // Restart a crash; leave a deliberate stop alone. `tmux kill-server` exits 0 (measured),
+    // and so does the wrapper standing down beside a server it does not own. Either way the
+    // panel kicks the job the next time it finds no server.
+    KeepAlive: { SuccessfulExit: false },
+    ThrottleInterval: 10,
+    StandardOutPath: log,
+    StandardErrorPath: log,
+  };
+}
+
+function tmuxPlistXml(tmuxBinary) {
+  return plistDocument(tmuxJob({ tmuxBinary }), [
+    '  Foreman\'s tmux server. Generated by `npm run install-agent` — edit that, not this.',
+    '  This job IS the tmux server every session runs in, so that the server outlives',
+    '  panel restarts (macOS Local Network access follows the process that started it).',
+    '',
+    '  `npm run restart-panel` never touches it. Booting it out ends every session.',
+  ]);
 }
 
 function plistXml() {
@@ -230,10 +317,7 @@ function plistXml() {
     // its plist wholesale, but that asks for throttled CPU and low-priority I/O, and
     // this process polls tmux every 2s and holds websockets a human is watching.
   };
-  return [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    '<!--',
+  return plistDocument(job, [
     '  Foreman panel. Generated by `npm run install-agent` — edit that, not this:',
     '  a hand-edited plist is picked up by `bootout` + `bootstrap` and NOT by',
     '  `launchctl kickstart -k`, so "restart" would silently keep the old settings.',
@@ -241,12 +325,7 @@ function plistXml() {
     '    restart the panel:  npm run restart-panel',
     '    stop it:            npm run stop-panel',
     '    change this file:   npm run install-agent',
-    '-->',
-    '<plist version="1.0">',
-    plistValue(job, 0),
-    '</plist>',
-    '',
-  ].join('\n');
+  ]);
 }
 
 // ------------------------------------------------------------------------- launchctl ---
@@ -271,6 +350,48 @@ function jobPid() {
 }
 
 const jobKnown = () => launchctl('list', LABEL).ok;
+
+/** `{loaded, pid}` for any label in this domain. */
+function jobState(label) {
+  const { ok, out } = launchctl('list', label);
+  if (!ok) return { loaded: false, pid: null };
+  const m = out.match(/"PID"\s*=\s*(\d+)/);
+  return { loaded: true, pid: m ? Number(m[1]) : null };
+}
+
+/**
+ * The tmux server on the socket the tmux job serves: `{pid, sessions}`, or `null` when none
+ * answers. `$TMUX` is dropped because the installer is usually run from inside a session,
+ * and tmux prefers `$TMUX` over `TMUX_TMPDIR` (`docs/traps/platform-launchd.md`); without
+ * it the question is asked of the same socket the job resolves.
+ */
+function tmuxServer(bin) {
+  const env = { ...process.env };
+  delete env.TMUX;
+  delete env.TMUX_PANE;
+  const ask = (args) => {
+    try {
+      return execFileSync(bin, args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    } catch {
+      return null;
+    }
+  };
+  const pid = Number(ask(['display-message', '-p', '#{pid}'])) || null;
+  if (!pid) return null;
+  const list = ask(['list-sessions', '-F', '#{session_name}']);
+  return { pid, sessions: list ? list.split('\n').filter(Boolean).length : 0 };
+}
+
+/** Wait up to `ms` for the tmux job to settle — running a server, or standing down. */
+function waitForTmuxJob(bin, ms = 3000) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const job = jobState(TMUX_AGENT_LABEL);
+    const server = tmuxServer(bin);
+    if ((server && job.pid === server.pid) || Date.now() >= deadline) return { job, server };
+    sleep(100);
+  }
+}
 
 /**
  * Every PID listening on the port.
@@ -499,6 +620,7 @@ function printCommands(say = console.log) {
   say('  remove the job:     npm run uninstall-agent');
   say(`  is it running:      launchctl print ${SERVICE} | head -5`);
   say(`  what it said:       tail -f ${LOG_OUT}`);
+  say(`  tmux server's job:  launchctl print ${TMUX_SERVICE} | head -5   (restart-panel never touches it)`);
 }
 
 /**
@@ -551,6 +673,63 @@ function refuse(pids) {
   console.error('');
   console.error('  npm run install-agent -- --takeover');
   printCommands(console.error);
+}
+
+/**
+ * Install the tmux server's job beside the panel's, and say who owns the server afterwards.
+ * Returns summary rows, or `null` after printing why it could not.
+ *
+ * **It never boots out a tmux job that is running**, unlike the panel's job above: that
+ * process *is* the tmux server, and booting it out ends every session on the machine. A
+ * changed plist under a running server is written and left for the server's next start,
+ * and the summary prints the command that would apply it now, with what it costs. A job
+ * that is loaded but not running (it stood down, or its server was killed) is safe to
+ * reload, and is.
+ */
+function installTmuxJob() {
+  const bin = stableTmuxBinary();
+  if (!bin) {
+    console.error(`tmux not found at ${TMUX_CANDIDATES.join(', ')} — ${TMUX_AGENT_LABEL} not installed.`);
+    return null;
+  }
+  const xml = tmuxPlistXml(bin);
+  const same = fs.existsSync(TMUX_PLIST_PATH) && fs.readFileSync(TMUX_PLIST_PATH, 'utf8') === xml;
+  const bak = same ? null : backup(TMUX_PLIST_PATH, TMUX_AGENT_LABEL);
+  if (!same) fs.writeFileSync(TMUX_PLIST_PATH, xml);
+
+  const before = jobState(TMUX_AGENT_LABEL);
+  let pending = false;
+  if (before.loaded && !same && before.pid) {
+    pending = true;
+  } else if (!before.loaded || !same) {
+    if (before.loaded) launchctl('bootout', TMUX_SERVICE);
+    const boot = launchctl('bootstrap', DOMAIN, TMUX_PLIST_PATH);
+    if (!boot.ok) {
+      console.error(`launchctl bootstrap ${DOMAIN} ${TMUX_PLIST_PATH} failed: ${boot.err}`);
+      return null;
+    }
+  }
+
+  const { job, server } = waitForTmuxJob(bin);
+  let owner;
+  if (!server) owner = 'none answering yet — the panel kicks the job on its first launch';
+  else if (server.pid === job.pid) owner = `pid ${server.pid}, run by ${TMUX_AGENT_LABEL}`;
+  else {
+    owner =
+      `pid ${server.pid} (${server.sessions} session${server.sessions === 1 ? '' : 's'}) is NOT the job's — ` +
+      'its sessions still lose Local Network access at every panel restart; ' +
+      'move them over: docs/running.md, "Moving onto the tmux agent"';
+  }
+  return [
+    ['tmux job', same ? `${TMUX_PLIST_PATH} (unchanged)` : TMUX_PLIST_PATH],
+    ...(bak ? [['tmux backup', bak]] : []),
+    ['tmux runs', `${bin} -D`],
+    ['tmux server', owner],
+    ...(pending
+      ? [['tmux note', `plist changed under a running server — applies at its next start; now would end every session: launchctl bootout ${TMUX_SERVICE} && launchctl bootstrap ${DOMAIN} ${TMUX_PLIST_PATH}`]]
+      : []),
+    ['tmux log', TMUX_LOG],
+  ];
 }
 
 function install() {
@@ -614,6 +793,11 @@ function install() {
   const bak = same ? null : backup(PLIST_PATH);
   if (!same) fs.writeFileSync(PLIST_PATH, xml);
 
+  // The tmux server's job first, so the panel booting below finds it loaded and its boot
+  // line can say who owns the server.
+  const tmuxRows = installTmuxJob();
+  if (!tmuxRows) process.exitCode = 1;
+
   /*
    * Always bootout before bootstrap, even when the job looks fine.
    *
@@ -676,6 +860,7 @@ function install() {
     ...Object.entries(env).map(([k, v]) => [k, k === 'PATH' ? `${v.split(':').length} entries` : v]),
     ['log', LOG_OUT],
     ['errors', LOG_ERR],
+    ...(tmuxRows || []),
   ];
   const width = Math.max(...rows.map(([k]) => k.length)) + 1;
   for (const [key, value] of rows) console.log(`  ${`${key}:`.padEnd(width)} ${value}`);
@@ -702,14 +887,45 @@ function remove() {
 
   if (!fs.existsSync(PLIST_PATH)) {
     console.log(`No plist at ${PLIST_PATH} — nothing to remove.`);
-    return;
+  } else {
+    const bak = backup(PLIST_PATH);
+    fs.unlinkSync(PLIST_PATH);
+    console.log(`Removed ${PLIST_PATH}`);
+    if (bak) console.log(`Backup: ${bak}`);
+    console.log('');
+    console.log('The panel is no longer started at login. To run one by hand:  npm start');
   }
-  const bak = backup(PLIST_PATH);
-  fs.unlinkSync(PLIST_PATH);
-  console.log(`Removed ${PLIST_PATH}`);
-  if (bak) console.log(`Backup: ${bak}`);
   console.log('');
-  console.log('The panel is no longer started at login. To run one by hand:  npm start');
+  removeTmuxJob();
+}
+
+/**
+ * Remove the tmux server's job — **without ending anybody's sessions**. A job whose server
+ * still holds sessions is left loaded with its plist gone: it keeps running until logout and
+ * is not started again at the next login, and the line printed says how to end it sooner and
+ * what that costs. Only a job with nothing on it is booted out here.
+ */
+function removeTmuxJob() {
+  const job = jobState(TMUX_AGENT_LABEL);
+  const bin = stableTmuxBinary();
+  const server = bin ? tmuxServer(bin) : null;
+  const busy = job.pid && server && server.pid === job.pid && server.sessions > 0;
+  if (job.loaded && !busy) {
+    launchctl('bootout', TMUX_SERVICE);
+    console.log(`Stopped ${TMUX_AGENT_LABEL}.`);
+  } else if (busy) {
+    console.log(`${TMUX_AGENT_LABEL} left running: its server holds ${server.sessions} session${server.sessions === 1 ? '' : 's'}.`);
+    console.log('It will not be started at the next login. To end it now — which ends every one of those sessions:');
+    console.log(`  launchctl bootout ${TMUX_SERVICE}`);
+  } else {
+    console.log(`${TMUX_AGENT_LABEL} was not loaded.`);
+  }
+  if (fs.existsSync(TMUX_PLIST_PATH)) {
+    const bak = backup(TMUX_PLIST_PATH, TMUX_AGENT_LABEL);
+    fs.unlinkSync(TMUX_PLIST_PATH);
+    console.log(`Removed ${TMUX_PLIST_PATH}`);
+    if (bak) console.log(`Backup: ${bak}`);
+  }
 }
 
 /*

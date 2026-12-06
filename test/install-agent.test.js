@@ -33,7 +33,7 @@ import { DEFAULT_AGENT_LABEL } from '../server/logs.js';
 const DEFAULT_STATE_DIR = resolveStateDir({ env: {}, home: HOME }).dir;
 
 test('a loopback bind writes no FOREMAN_HOST key at all — the whole of B1b', () => {
-  const env = jobEnvironment({ host: '127.0.0.1', port: 48770, stateDir: DEFAULT_STATE_DIR, label: DEFAULT_AGENT_LABEL });
+  const env = jobEnvironment({ host: '127.0.0.1', port: 48770, stateDir: DEFAULT_STATE_DIR, label: DEFAULT_AGENT_LABEL, tmuxTmpdir: '' });
   assert.ok(!('FOREMAN_HOST' in env), `expected no FOREMAN_HOST, got ${JSON.stringify(env.FOREMAN_HOST)}`);
   // …and nothing else creeps in with it. A default install is `PATH` and nothing more.
   assert.deepEqual(Object.keys(env), ['PATH']);
@@ -203,4 +203,9 @@ test('a directory that is not there answers nothing rather than throwing', () =>
     dir: path.join(os.tmpdir(), 'foreman-no-such-agents-dir'),
     currentLabel: 'dev.foreman.panel', entry: OURS,
   }), []);
+});
+
+test('a scratch TMUX_TMPDIR reaches the panel job, so it and the tmux job agree on one socket', () => {
+  assert.equal(jobEnvironment({ tmuxTmpdir: '/tmp/fr-abcd' }).TMUX_TMPDIR, '/tmp/fr-abcd');
+  assert.ok(!('TMUX_TMPDIR' in jobEnvironment({ tmuxTmpdir: '' })));
 });

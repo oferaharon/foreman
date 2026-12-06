@@ -74,6 +74,24 @@ export const LOG_DIR = CONFIGURED_LOG_DIR ? path.resolve(CONFIGURED_LOG_DIR) : D
 export const LOG_OUT = path.join(LOG_DIR, `${LOG_BASE}.log`);
 export const LOG_ERR = path.join(LOG_DIR, `${LOG_BASE}-error.log`);
 
+/**
+ * The second LaunchAgent: the one that owns the tmux server, so the server outlives every
+ * restart of the panel (`server/tmux-server.js` says why — macOS Local Network access).
+ *
+ * **Derived from the panel's label, never spelled on its own**, for two reasons. A scratch
+ * `FOREMAN_AGENT_LABEL` then gets a scratch tmux label for free, so no bench ever kicks or
+ * installs the real one. And it is not a new contract to hold together: `package.json`'s
+ * `restart-panel`/`stop-panel` and `scripts/backup-state.sh` must **not** name it —
+ * `restart-panel` touching this job would end every session on the machine — and
+ * `test/tmux-server.test.js` pins that they don't.
+ *
+ * One log for both streams: `tmux -D` writes nothing in normal running, and the one line
+ * the job's wrapper ever prints (standing down beside a server it does not own) belongs
+ * beside whatever tmux itself had to say.
+ */
+export const TMUX_AGENT_LABEL = `${AGENT_LABEL}.tmux`;
+export const TMUX_LOG = path.join(LOG_DIR, `${LOG_BASE}-tmux.log`);
+
 const MB = 1024 * 1024;
 
 /**

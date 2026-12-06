@@ -112,6 +112,68 @@ and `kickstart -k` against a job holding a tmux server all leave a running sessi
 untouched. Measured against a throwaway job on its own tmux socket, all three operations
 run in sequence against it.
 
+**…which is true of the panel's job and false of the tmux job's.** Since the tmux server
+got its own LaunchAgent (next section), `dev.foreman.panel.tmux`'s process *is* the server:
+booting **that** job out ends every session on the machine — measured on a scratch label,
+`no server running` one second after `bootout`. So `install-agent` never boots out a running
+tmux job, and `uninstall-agent` only boots out one holding no sessions.
+
+## A tmux server the panel starts loses Local Network access when the panel exits
+
+**A tmux server forked by the panel answers to the panel's node process for macOS Local
+Network privacy, so every session on it loses the local network the moment that node exits
+— MEASURED 2026-12-05, macOS 27.2, tmux 3.8.** Reported first as "every panel restart breaks
+git and MCP to the LAN git host"; `curl` worked, GitHub worked, `git ls-remote` failed with
+`Failed to connect … after 0 ms`, and the system log carried `nehelper … Could not find bundle
+ID or display name for app: (bundleID: node-…)`.
+
+The bench, all on scratch: a scratch panel run as a throwaway LaunchAgent (scratch label,
+port, state dir, log dir, `TMUX_TMPDIR`), one `POST /api/launch` into the sandbox so the
+panel's own `new-session` started the scratch tmux server, then a probe window on that
+server running `git ls-remote` against the LAN git host:
+
+| server started by | panel state | git to the LAN host | curl |
+|---|---|---|---|
+| the panel's node | up | REACHABLE | 200 |
+| the panel's node | job booted out (server survives) | BLOCKED, "after 0 ms" | 200 |
+| the panel's node | a **new** panel booted | BLOCKED | 200 |
+| its own LaunchAgent, `tmux -D` | up | REACHABLE (after Allow) | 200 |
+| its own LaunchAgent, `tmux -D` | `kickstart -k` (restart) | REACHABLE | 200 |
+| its own LaunchAgent, `tmux -D` | job booted out | REACHABLE | 200 |
+
+`ps` cannot show the attribution — the server is `ppid 1` either way (previous section) — and
+the private `responsibility_get_pid_responsible_for_pid` answers every pid with itself
+unprivileged, so it proves nothing. The table is the evidence.
+
+**The first LAN connection from the new identity raised a prompt.** nehelper logged `Local
+network preference not yet set, prompting for tmux (tmux-…)`, `Found path
+/opt/homebrew/Cellar/tmux/3.8/bin/tmux for PID …`, and two seconds later `User responded with
+local network: 1`. The probe that triggered it came back BLOCKED; every probe after the Allow
+came back REACHABLE. The identity carries the binary's Mach-O UUID, so a rebuilt tmux is a new
+identity and asks again.
+
+**`exec` keeps it working; a fork would not.** The job is `sh -c '…; exec tmux -D'`, so the
+pid launchd spawned is the pid that becomes the server — checked in the bench (job PID ==
+`#{pid}`) and pinned in `test/tmux-server.test.js`. tmux's ordinary daemonizing start would
+recreate the bug one level down: the launchd-spawned client exits and the server it forked
+answers to a dead pid.
+
+**`tmux -D` beside a live server is a client, not a server.** With a server already on its
+socket it tries to attach, fails `open terminal failed: not a terminal`, exits 1 — and under
+`KeepAlive` launchd ran it again every `ThrottleInterval` (measured: `runs = 2`, `last exit
+code = 1` after twelve seconds). That is the state of every machine on the day it moves onto
+the job, so the wrapper checks with `display-message` first and exits **0** ("standing down")
+— measured on the real installer under a scratch label: one run, exit 0, no loop.
+
+**And the panel must never start the server itself while the job exists**, or the inheritance
+is back after the next `tmux kill-server`. `createSession` is the only `new-session` in
+`server/` (pinned), and it calls `ensureTmuxServer` first: kick the job, wait (a kick to a
+server answering took about 0.2 s), refuse if nothing comes. Only a panel that *is*
+`dev.foreman.panel` (`XPC_SERVICE_NAME` and ppid 1) kicks; an API test's panel on a scratch
+socket would otherwise kick the machine's real tmux job.
+
+*Guards:* `server/tmux-server.js` (`ensureTmuxServer`, `tmuxJobProgram`, `underOwnJob`) · `server/install-agent.js` (`tmuxJob`, `installTmuxJob`, `removeTmuxJob`) · `server/launch.js` (`createSession`) · `test/tmux-server.test.js`.
+
 ## The launchd label has three copies
 
 **The launchd label has three copies and two of them are not JavaScript, so only a test

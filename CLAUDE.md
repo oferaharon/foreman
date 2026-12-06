@@ -468,8 +468,10 @@ question box is `dialog` + `question`, not `needs-decision`.
   [→](docs/traps/platform-launchd.md#a-bare-program-name-in-programarguments)
 - `server/node-binary.js` · `server/briefs.js` · `server/session-launch.js` — **A Homebrew upgrade under a running panel broke every session it launched afterwards…**
   [→](docs/traps/platform-launchd.md#a-homebrew-upgrade-breaks-the-mcp-configs-node-path)
-- **launchd** — **Stopping the job does not kill the tmux server…**
+- **launchd** — **Stopping the job does not kill the tmux server…** (the panel's job; booting out the tmux job ends every session)
   [→](docs/traps/platform-launchd.md#stopping-the-job-does-not-kill-the-tmux-server)
+- `server/tmux-server.js` · `server/install-agent.js` · `server/launch.js` — **A tmux server the panel starts loses macOS Local Network access when the panel exits, so the server is its own LaunchAgent and the panel never starts one while it exists…**
+  [→](docs/traps/platform-launchd.md#a-tmux-server-the-panel-starts-loses-local-network-access-when-the-panel-exits)
 - `server/logs.js` · `package.json` · `scripts/backup-state.sh` · `test/logs.test.js` — **The launchd label has three copies and two of them are not JavaScript…**
   [→](docs/traps/platform-launchd.md#the-launchd-label-has-three-copies)
   · [→](docs/traps/one-spelling.md)

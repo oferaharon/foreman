@@ -36,9 +36,14 @@ const FORMAT = [
  * and breaks the moment the server is started by something that doesn't (launchd, a
  * daemon, a bare cron). The other launcher on this Mac hit exactly this.
  */
-export const TMUX_ENV = { ...process.env, LC_ALL: process.env.LC_ALL || 'en_US.UTF-8' };
+export const TMUX_LOCALE = 'en_US.UTF-8';
+export const TMUX_ENV = { ...process.env, LC_ALL: process.env.LC_ALL || TMUX_LOCALE };
 
 let tmuxPathPromise;
+
+/** Where tmux is looked for, in order. Shared with the installer, which pins the tmux
+ *  LaunchAgent's binary from the same list (`install-agent.js`). */
+export const TMUX_CANDIDATES = ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/usr/bin/tmux'];
 
 /**
  * Absolute path to the tmux binary, resolved once and memoised.
@@ -52,7 +57,7 @@ let tmuxPathPromise;
 export async function tmuxPath() {
   if (!tmuxPathPromise) {
     tmuxPathPromise = (async () => {
-      for (const p of ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/usr/bin/tmux']) {
+      for (const p of TMUX_CANDIDATES) {
         try {
           await fsp.access(p, fsp.constants.X_OK);
           return p;
@@ -108,6 +113,23 @@ export async function tmuxSocketPath() {
     }
   })();
   return socketPathPromise;
+}
+
+/**
+ * The pid of the tmux server this panel talks to, or `null` when none answers.
+ *
+ * `display-message -p` needs neither a client nor a session — measured on tmux 3.8 against
+ * a `-D` server holding zero sessions — and, unlike `new-session`, never starts a server,
+ * which is the whole point: `ensureTmuxServer` (`tmux-server.js`) asks this before deciding
+ * who may start one.
+ */
+export async function tmuxServerPid() {
+  try {
+    const out = (await tmux(['display-message', '-p', '#{pid}'])).trim();
+    return /^\d+$/.test(out) ? Number(out) : null;
+  } catch {
+    return null;
+  }
 }
 
 async function tmux(args) {

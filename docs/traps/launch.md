@@ -108,6 +108,11 @@ it is also what makes the wait-for-exit loop return instantly: `liveSessionNames
 bug. It does not happen when anything was skipped — benched both ways, with two blocked
 sessions surviving and the ids continuing from `%3`.
 
+**Under the tmux job it does not happen at all.** `tmux -D` turns `exit-empty` off, so the
+job's server outlives its last session and the ids carry on. The old behaviour is now the
+*migration* path: relaunch all on a server an older panel started is how that server goes
+away and the job's takes over ([`platform-launchd.md`](platform-launchd.md#a-tmux-server-the-panel-starts-loses-local-network-access-when-the-panel-exits)).
+
 **…and a reused `%0` used to cost the relaunched session its pin.** Measured restarting a
 single session that was the only one on a scratch tmux server: the new pane came back as
 `%0` inside one roster poll, before `PinStore.prune` had seen the old one go, so the dead

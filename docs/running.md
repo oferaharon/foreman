@@ -231,6 +231,10 @@ npm run stop-panel                   # bootout — leaves the plist on disk
 npm run uninstall-agent              # bootout, then backs up and removes the plist
 ```
 
+`install-agent` installs **two** jobs: the panel (`dev.foreman.panel`) and the tmux server
+every session runs in (`dev.foreman.panel.tmux`) — see *The tmux server has its own job*
+below. `restart-panel` and `stop-panel` touch only the first.
+
 The `--` before `--takeover` matters — without it, npm swallows the flag instead of
 passing it through to the script.
 
@@ -285,6 +289,87 @@ own worktree GC against your real tasks. The panel now probes `127.0.0.1:<port>`
 it starts listening and refuses to boot (exit 0, so launchd doesn't crash-loop it) if
 anything already answers there — `npm start` while the LaunchAgent is up prints what it
 found and exits cleanly instead of starting a second panel.
+
+### The tmux server has its own job
+
+**A tmux server the panel starts loses macOS Local Network access the moment the panel's
+node process exits, and takes every session with it.** macOS grants Local Network access
+per *responsible process*, and a server forked from the panel's first `tmux new-session`
+answers to the panel's node for as long as it lives. After `npm run restart-panel` — or a
+reinstall, or a crash — the server and its sessions carry on, but every connection they make
+to the local network fails at once: `git` to a LAN git host reports `Failed to connect …
+after 0 ms`, an MCP server on the LAN goes dark, while `/usr/bin/curl` and anything on the
+internet keep working. A new panel does not fix it. Measured on a scratch panel and scratch
+tmux socket; the numbers are in [`docs/traps/platform-launchd.md`](traps/platform-launchd.md#a-tmux-server-the-panel-starts-loses-local-network-access-when-the-panel-exits).
+
+So the server is its own LaunchAgent, `dev.foreman.panel.tmux`, whose process *is* the
+server (`tmux -D`, kept in the foreground behind a two-line `sh` wrapper that `exec`s it):
+
+- **`restart-panel` never touches it**, and a panel restart no longer costs the sessions
+  anything.
+- **The panel never starts a server itself while the job is installed.** When it needs one
+  and none is running it `launchctl kickstart`s the job and waits; if no server appears it
+  refuses the launch and says so rather than starting one that would bring the problem
+  back. Only the panel running *as* `dev.foreman.panel` does this — `npm start`, a Homebrew
+  service and every test still start their own server the old way.
+- **Booting the job out ends every session on the machine**, because it *is* the server.
+  So `install-agent` never boots out a running tmux job: a changed plist is written and
+  takes effect at the server's next start, and the summary prints the command that would
+  apply it now and says what that costs. `uninstall-agent` boots it out only when it holds no
+  sessions; otherwise it removes the plist (nothing starts it at the next login) and prints
+  the command to end it sooner.
+- **Beside a server it does not own, it stands down.** `tmux -D` with a server already on
+  its socket becomes a *client* of it and fails, which under `KeepAlive` would be a crash
+  loop; the wrapper checks first and exits 0 instead. The panel kicks it again the first
+  time it finds no server at all.
+- `tmux kill-server` is respected: it exits 0 and launchd leaves it down until the panel's
+  next launch kicks it.
+
+The panel's boot prints a `tmux:` line saying who owns the server; **`tmux: server N is not
+dev.foreman.panel.tmux's`** is a machine still on a server an older panel started. The
+installer's `tmux server:` row says the same.
+
+**The one-time Allow.** The first time a session on the job's server reaches the local
+network, macOS asks **"Allow "tmux" to find devices on local networks?"** — that is the
+job's own identity being asked about for the first time. Click **Allow**. Until it is
+answered (and if it is denied) that connection fails exactly the way the bug does; a denial
+is undone in System Settings → Privacy & Security → Local Network, under `tmux`. The grant
+is keyed to the tmux binary's build (nehelper's log names it by its Mach-O UUID), so
+**expect the prompt once more after each `brew upgrade tmux`** — that part is inferred from
+the log, not measured.
+
+**Under Homebrew** there is no tmux job yet: `brew services` generates the panel's plist and
+nothing else, so a Homebrew panel still starts its own server and still has this problem.
+
+#### Moving onto the tmux agent
+
+Once, after the change that introduced the job lands. Running sessions live on a server an
+earlier panel started; nothing can move a running process to another tmux server, so **every
+session ends once and comes back with its conversation** (`--resume`). Pick a quiet moment.
+
+1. **No workers running**, and no session sitting on a permission prompt or question.
+   Relaunch all refuses while any worker is live, and skips a session that is asking
+   something.
+2. **Pull, then `npm run install-agent`** — not `restart-panel`: the new job comes from the
+   installer. It rewrites the panel's job (one panel restart, like any reinstall) and installs
+   the tmux job, which stands down because the old server is still up. The summary's
+   `tmux server:` row says the old server is **NOT the job's**. Nothing else changes yet.
+3. **Save the bench** in the panel's Snapshot dialog, as a fallback.
+4. **`tmux ls`, and end anything that is not the panel's.** A hand-made tmux session, a
+   shell, a session the roster does not show: anything left keeps the old server alive, and
+   then the sessions relaunched in the next step land back on it.
+5. **Snapshot → relaunch all… → relaunch, keep history.** Every session `/exit`s; the old server shuts down with its last
+   session; the first relaunch finds no server, kicks `dev.foreman.panel.tmux`, and every
+   session comes back on the job's server with its history. Sleeping (hibernated) sessions
+   are untouched and wake onto the new server.
+6. **Check.** `tmux display -p '#{pid}'` is the `PID` in `launchctl list
+   dev.foreman.panel.tmux`; the panel log's last `tmux:` line says *run by
+   dev.foreman.panel.tmux*; and a `git ls-remote` against the LAN git host from any session
+   answers. If the macOS prompt appears, Allow it and run the check again.
+
+If step 5 skipped anything, those sessions are still on the old server and so is every
+session relaunched beside them: end the skipped ones, then relaunch all again. The old
+server goes when its last session does.
 
 ### Under Homebrew
 
