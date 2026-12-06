@@ -13,7 +13,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.env.FOREMAN_STATE_DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'foreman-team-'));
 const {
   decisionsPreamble, ensureTeam, readTeam, setSlate, teamKey, teamDir, leadSettings, mergeRule,
-  normalizeReviewPaths, pathRule, plannerStance, plansDir, planPath, handoverRules, handoversDir,
+  normalizeReviewPaths, pathRule, plannerStance, plansDir, planPath,
   MAX_REVIEW_PATHS, MAX_REVIEW_PATH_LENGTH,
 } = await import('../server/team.js');
 const { FALLBACK, humanName } = await import('../server/human-name.js');
@@ -279,35 +279,15 @@ test('the merge rule is the forge\'s own, and there is no general one', () => {
   // lead can answer. The panel's copy says so rather than the settings pretending.
   assert.equal(
     allowFor({ forge: 'github', via: 'mcp' }).length,
-    5,
-    'the team dir write, the release rule, the foreman tools, the handover folder, and nothing else',
+    3,
+    'the team dir write, the release rule, the foreman tools, and nothing else',
   );
 
   // No forge: the merge toggle can be on and grants nothing, because there is nothing to
   // merge — the release rule and the foreman tools still ride along.
-  assert.equal(allowFor(null).length, 5);
+  assert.equal(allowFor(null).length, 3);
   assert.equal(mergeRule(null), null);
   assert.equal(mergeRule({ forge: null, via: null }), null);
-});
-
-test('every lead may read and write the handover folder, and no deny of its covers it', () => {
-  const s = leadSettings({ repo: '/Users/x/Code/Api', dir: '/Users/x/state/teams/key' });
-  const [edit, read] = handoverRules();
-  assert.equal(edit, pathRule('Edit', handoversDir()));
-  assert.equal(read, pathRule('Read', handoversDir()));
-  assert.ok(s.permissions.allow.includes(edit) && s.permissions.allow.includes(read));
-  // Deny beats allow: nothing the lead is denied may sit above the folder.
-  const folder = handoversDir();
-  for (const rule of s.permissions.deny) {
-    const m = /^Edit\(\/(\/.*)\/\*\*\)$/.exec(rule);
-    if (m) assert.ok(!folder.startsWith(`${m[1]}/`), `${rule} covers the handover folder`);
-  }
-  // Nor anything a planner is denied.
-  const stance = plannerStance({ repo: '/Users/x/Code/Api', worktree: '/w/t', plans: '/p', worktreesRoot: path.join(path.dirname(folder), 'worktrees') });
-  for (const rule of stance.deny) {
-    const m = /^Edit\(\/(\/.*)\/\*\*\)$/.exec(rule);
-    if (m) assert.ok(!folder.startsWith(`${m[1]}/`), `${rule} covers the handover folder`);
-  }
 });
 
 test('pathRule double-slashes the absolute path', () => {

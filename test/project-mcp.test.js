@@ -36,7 +36,7 @@ const {
   MAX_PROJECT_MCP_SERVERS,
 } = await import('../server/project-mcp.js');
 const { leadToolSurface, assembleLead, briefsFor } = await import('../server/briefs.js');
-const { leadSettings, teamDir, teamDefaults, handoverRules } = await import('../server/team.js');
+const { leadSettings, teamDir, teamDefaults } = await import('../server/team.js');
 const { writeWorkerSettings, GIT_DENY } = await import('../server/dispatch.js');
 const { TASK_KINDS } = await import('../server/tasks.js');
 const { resetForgeCache } = await import('../server/forge.js');
@@ -344,11 +344,11 @@ test('the rule is the bare server form, one per copied server, and foreman stays
 
   const file = await writeWorkerSettings({ repo: '/Users/x/Code/Api', label: 'carries', allow: ['Bash(npm test:*)'], projectServers: ['hello'] });
   const s = JSON.parse(fs.readFileSync(file, 'utf8'));
-  assert.deepEqual(s.permissions.allow, ['mcp__foreman', ...handoverRules(), 'mcp__hello', 'Bash(npm test:*)']);
+  assert.deepEqual(s.permissions.allow, ['mcp__foreman', 'mcp__hello', 'Bash(npm test:*)']);
   assert.deepEqual(s.permissions.deny, GIT_DENY, 'the destructive-git floor is untouched');
 
   const planner = JSON.parse(fs.readFileSync(await writeWorkerSettings({ repo: '/Users/x/Code/Api', label: 'plans' }), 'utf8'));
-  assert.deepEqual(planner.permissions.allow, ['mcp__foreman', ...handoverRules()], 'a planner’s dispatch passes none');
+  assert.deepEqual(planner.permissions.allow, ['mcp__foreman'], 'a planner’s dispatch passes none');
 });
 
 /* --------------------------------------------------- the panel listing --- */

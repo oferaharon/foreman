@@ -53,13 +53,12 @@ test('all three files land under the state dir it was given, and nowhere else', 
   );
 });
 
-test('the settings file is the panel\'s own tools and the handover folder, nothing more', async () => {
+test('the settings file is one allow rule for the panel\'s own tools, nothing more', async () => {
   await mod.writeSessionFiles();
   const s = JSON.parse(fs.readFileSync(path.join(STATE, 'session-settings.json'), 'utf8'));
   assert.deepEqual(Object.keys(s), ['permissions'], 'nothing beyond the permissions block');
   assert.deepEqual(Object.keys(s.permissions), ['allow'], 'no deny, no ask, no other key');
-  const dir = path.join(STATE, 'handovers').replace(/^\/+/, '');
-  assert.deepEqual(s.permissions.allow, ['mcp__foreman', `Edit(//${dir}/**)`, `Read(//${dir}/**)`]);
+  assert.deepEqual(s.permissions.allow, ['mcp__foreman']);
   assert.deepEqual(s, mod.sessionSettings(), 'the file on disk is not what sessionSettings() returns');
 });
 

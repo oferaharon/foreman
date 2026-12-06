@@ -15,7 +15,6 @@ import {
 } from './worker-models.js';
 import { capturePane, confirmGateOption, gatePrompt } from './tmux.js';
 import { mcpServerRule } from './project-mcp.js';
-import { handoverRules } from './team.js';
 import { checkedLaunchDir, rowConfigDir, sameConfigDir } from './account.js';
 
 /**
@@ -271,8 +270,7 @@ export async function writeWorkerSettings({ repo, label, allow = [], deny = [], 
     permissions: {
       // Skips the auto-mode classifier for every `foreman` tool call — see the doc
       // comment. First, so the file reads as "the panel's own tools, then this kind's own".
-      // Then the Handover button's folder (`handoverRules`, team.js) — every worker, both kinds.
-      allow: ['mcp__foreman', ...handoverRules(), ...projectServers.map(mcpServerRule), ...allow],
+      allow: ['mcp__foreman', ...projectServers.map(mcpServerRule), ...allow],
       // The floor first, so reading the file top-down reads as "never these, plus
       // whatever this kind of worker also may not do".
       deny: [...GIT_DENY, ...deny],

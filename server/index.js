@@ -775,32 +775,29 @@ app.post('/api/sessions/:id/send', async (req, res) => {
 });
 
 /*
- * The Handover button (`handover.js` drives, `web/handover-phase.js` decides). One press asks
- * the session for a note, saves it under `<stateDir>/handovers/`, types `/clear`, then hands
- * the note to the fresh session — every keystroke through `sendOrHold`, so it claims the pane
- * and queues like anything typed. Driven off the roster's `tick`, so it outlives the tab.
+ * The Handover button (`handover.js` drives, `web/handover-phase.js` decides): Clear's prep
+ * message, `/clear` once it is answered, then "welcome back" — every keystroke through
+ * `sendOrHold`. Driven off the roster's `tick`, so it outlives the tab.
  */
 const handovers = new HandoverRunner({
-  stateDir: STATE_DIR,
   send: (session, text) => sendOrHold(session, text),
   queued: (paneId) => queue.list(paneId),
   unqueue: (paneId, itemId) => queue.remove(paneId, itemId),
-  // A note is a few KB; half a megabyte of tail holds the request and its reply with room.
-  readMessages: async (session) =>
-    session.transcriptPath ? (await readTail(session.transcriptPath, 400, { windowBytes: 512 * 1024 })).messages : [],
+  readMessages: async (session) => (session.transcriptPath ? (await readTail(session.transcriptPath, 100)).messages : []),
   onChange: () => broadcastRoster(),
 });
 registry.on('tick', (sessions) => {
   handovers.tick(sessions).catch((err) => console.error('[handover]', err.message));
 });
 
-/** Start a handover on this session's pane, or retry one that failed. */
+/** Start a handover on this session's pane, or retry one that failed. `text` is the browser's
+ *  `clearPrep` — Clear's own prep message; blank means Clear's default. */
 app.post('/api/sessions/:id/handover', async (req, res) => {
   const session = registry.get(req.params.id);
   if (!session) return res.status(404).json({ error: 'Unknown session.' });
   if (!session.paneId) return res.status(409).json({ error: 'This session is read-only — it has no tmux pane.' });
   try {
-    const handover = await handovers.start(session);
+    const handover = await handovers.start(session, req.body?.text);
     res.json({ ok: true, handover });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });

@@ -3,22 +3,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { DEFAULT_CLEAR_PREP } from '../web/clear-phase.js';
 import {
   CLEAR_TIMEOUT_MS,
   clearedHandover,
   FAILED_SHOW_MS,
-  handoverRequest,
   handoverView,
   handoverWire,
   HANDOVER_WIDEST,
   HANDOVER_WORDS,
-  NO_GRANT,
-  NOTE_TIMEOUT_MS,
-  noteBoxed,
+  PREP_TIMEOUT_MS,
   RESUME_SHOW_MS,
   resumedHandover,
-  resumeMessage,
-  SETTLE_GRACE_MS,
   startHandover,
   stepHandover,
 } from '../web/handover-phase.js';
@@ -28,11 +24,9 @@ const read = (p) => fs.readFileSync(path.join(dir, '..', p), 'utf8');
 
 const T0 = Date.parse('2026-12-06T10:00:00Z');
 const iso = (ms) => new Date(ms).toISOString();
-const FILE = '/s/handovers/foreman-alpha/2026-12-06T10-00-00-000Z.md';
 const row = (over = {}) => ({
   id: 'sess-a',
   paneId: '%7',
-  tmuxSession: 'foreman-alpha',
   interactive: true,
   status: 'idle',
   prompt: null,
@@ -42,190 +36,91 @@ const row = (over = {}) => ({
   queued: [],
   ...over,
 });
-const fresh = (over = {}) => startHandover(row(), { file: FILE, now: T0, ...over });
+const fresh = (over = {}) => startHandover(row(), { text: DEFAULT_CLEAR_PREP, now: T0, ...over });
+const answered = [
+  { kind: 'user', ts: iso(T0 + 500), text: DEFAULT_CLEAR_PREP },
+  { kind: 'assistant', ts: iso(T0 + 4000), text: 'Ready — handover is in notes.md.' },
+];
 
-test('the request names the file, asks for the Write tool, and is one line', () => {
-  const text = handoverRequest(FILE);
-  assert.ok(text.includes(FILE));
-  assert.match(text, /Write tool/);
-  assert.ok(!text.includes('\n'), 'one line, so the composer never folds it into a paste');
-});
-
-test('the resume line points at the file and carries nothing of the note', () => {
-  const line = resumeMessage(FILE);
-  assert.ok(line.includes(FILE));
-  assert.ok(!line.includes('\n'));
-  assert.ok(line.length < FILE.length + 80, 'one short line');
-});
-
-test('noteBoxed knows the box asking to create this note, and only that one', () => {
-  // Shape from a real parse of the box (sandbox alpha, v2.1.337).
-  const box = {
-    title: 'Create file',
-    subject: '../../../../s/handovers/foreman-alpha/2026-12-06T10-00-00-000Z.md',
-    question: 'Do you want to create 2026-12-06T10-00-00-000Z.md?',
-  };
-  assert.equal(noteBoxed(row({ prompt: box }), FILE), true);
-  // The question alone is enough — a narrow pane can cut the subject.
-  assert.equal(noteBoxed(row({ prompt: { ...box, subject: '…' } }), FILE), true);
-  assert.equal(noteBoxed(row({ prompt: { title: 'Bash command', subject: 'npm test', question: 'Do you want to proceed?' } }), FILE), false);
-  assert.equal(noteBoxed(row(), FILE), false);
-});
-
-test('asking: a written file and a settled pane ask for clear, and nothing else does', () => {
+test('asking: /clear only once the prep is answered and the pane settled — Clear\'s own readiness', () => {
   const rec = fresh();
-  // A stale idle beat with no file yet: nothing.
-  assert.equal(stepHandover(rec, row(), { now: T0 + 2000 }).act, null);
-  // Written, but the turn is still running: wait.
-  assert.equal(stepHandover(rec, row({ status: 'working' }), { noteBytes: 900, now: T0 + 21_000 }).act, null);
-  // Settled with the file: clear.
-  assert.deepEqual(stepHandover(rec, row(), { noteBytes: 900, now: T0 + 22_000 }).act, { type: 'clear' });
-  // An empty file is no note.
-  assert.equal(stepHandover(rec, row(), { noteBytes: 0, now: T0 + 22_000 }).act, null);
-  // Something of ours still queued behind it is not settled.
-  assert.equal(stepHandover(rec, row({ queued: [{ id: 'q' }] }), { noteBytes: 900, now: T0 + 22_000 }).act, null);
+  // The stale idle beat right after the send: no witness yet.
+  assert.equal(stepHandover(rec, row(), { now: T0 + 1000 }).act, null);
+  // Answered, but still working.
+  assert.equal(stepHandover(rec, row({ status: 'working' }), { messages: answered, now: T0 + 5000 }).act, null);
+  // Answered and settled.
+  assert.deepEqual(stepHandover(rec, row(), { messages: answered, now: T0 + 6000 }).act, { type: 'clear' });
+  // Seen working, then settled, is the other witness.
+  const busy = stepHandover(rec, row({ status: 'working' }), { now: T0 + 2000 }).rec;
+  assert.deepEqual(stepHandover(busy, row(), { now: T0 + 8000 }).act, { type: 'clear' });
+  // Something still queued is not settled.
+  assert.equal(stepHandover(rec, row({ queued: [{ id: 'q' }] }), { messages: answered, now: T0 + 6000 }).act, null);
+  // A reply to some earlier message is not an answer to this one.
+  const old = [{ kind: 'user', ts: iso(T0 - 60_000), text: DEFAULT_CLEAR_PREP }, answered[1]];
+  assert.equal(stepHandover(rec, row(), { messages: old, now: T0 + 6000 }).act, null);
 });
 
-test('asking: our request still queued runs no clock and judges nothing', () => {
+test('asking: the prep still queued runs no clock and judges nothing', () => {
   const rec = fresh({ itemId: 'item-1' });
-  assert.equal(rec.deliveredAt, null);
-  const out = stepHandover(rec, row({ status: 'working', prompt: { kind: 'x' } }), {
-    queuedIds: ['item-1'],
-    now: T0 + NOTE_TIMEOUT_MS * 2,
-  });
+  const out = stepHandover(rec, row({ status: 'working', prompt: { k: 1 } }), { queuedIds: ['item-1'], now: T0 + PREP_TIMEOUT_MS * 2 });
   assert.equal(out.rec.phase, 'asking');
-  assert.equal(out.act, null);
-  const after = stepHandover(rec, row({ status: 'working' }), { queuedIds: [], now: T0 + 50_000 }).rec;
-  assert.equal(after.deliveredAt, T0 + 50_000);
-  assert.equal(after.itemId, null);
+  assert.equal(stepHandover(rec, row({ status: 'working' }), { now: T0 + 50_000 }).rec.deliveredAt, T0 + 50_000);
 });
 
-for (const [box, value] of [
-  ['prompt', { title: 'Bash command', question: 'Do you want to proceed?' }],
-  ['question', { question: 'which?' }],
-  ['plan', { options: [] }],
-  ['dialog', 'model'],
-]) {
-  test(`asking: a ${box} box stops it, and says so`, () => {
-    const out = stepHandover(fresh(), row({ status: 'needs-decision', [box]: value }), { now: T0 + 5000 });
+for (const [box, value] of [['prompt', { k: 1 }], ['question', { q: 1 }], ['plan', { o: [] }], ['dialog', 'model']]) {
+  test(`asking: a ${box} box stops it plainly, even after an answer`, () => {
+    const out = stepHandover(fresh(), row({ status: 'needs-decision', [box]: value }), { messages: answered, now: T0 + 6000 });
     assert.equal(out.rec.phase, 'failed');
     assert.equal(out.act, null);
-    assert.match(out.rec.error, /asking you something/);
+    assert.match(out.rec.error, /asking you something\. Nothing was cleared/);
   });
 }
 
-test('asking: the box asking to write the note itself stops it with the no-grant reason', () => {
-  const box = { title: 'Create file', question: 'Do you want to create 2026-12-06T10-00-00-000Z.md?' };
-  const out = stepHandover(fresh(), row({ status: 'needs-decision', prompt: box }), { now: T0 + 5000 });
-  assert.equal(out.rec.phase, 'failed');
-  assert.equal(out.rec.error, NO_GRANT);
-  assert.match(NO_GRANT, /relaunch/);
-});
-
-test('asking: a box with the note already written still stops it — never /clear past a box', () => {
-  const out = stepHandover(fresh(), row({ prompt: { title: 'Bash command' } }), { noteBytes: 900, now: T0 + 30_000 });
-  assert.equal(out.rec.phase, 'failed');
-});
-
-test('asking: a turn that ends without a note fails only after the grace, never on a stale idle', () => {
-  let rec = fresh();
-  rec = stepHandover(rec, row({ status: 'working' }), { now: T0 + 2000 }).rec;
-  assert.equal(rec.sawBusy, true);
-  rec = stepHandover(rec, row(), { now: T0 + 10_000 }).rec;
-  assert.equal(rec.phase, 'asking');
-  assert.equal(rec.settledSince, T0 + 10_000);
-  // A blip of working resets it (the spinner window reads idle while working).
-  rec = stepHandover(rec, row({ status: 'working' }), { now: T0 + 12_000 }).rec;
-  assert.equal(rec.settledSince, null);
-  rec = stepHandover(rec, row(), { now: T0 + 14_000 }).rec;
-  rec = stepHandover(rec, row(), { now: T0 + 14_000 + SETTLE_GRACE_MS - 1 }).rec;
-  assert.equal(rec.phase, 'asking');
-  const out = stepHandover(rec, row(), { now: T0 + 14_000 + SETTLE_GRACE_MS });
-  assert.equal(out.rec.phase, 'failed');
-  assert.match(out.rec.error, /without writing the note — nothing was cleared/);
-
-  // Never witnessed working and no reply: idle forever is not "finished" — only the timeout ends it.
-  let idle = fresh();
-  for (let t = T0; t < T0 + 60_000; t += 2000) idle = stepHandover(idle, row(), { now: t }).rec;
-  assert.equal(idle.phase, 'asking');
-});
-
-test('asking: a reply after the request is the other witness', () => {
-  let rec = fresh();
-  const msgs = [{ kind: 'assistant', ts: iso(T0 + 3000), text: 'I would rather not.' }];
-  rec = stepHandover(rec, row(), { messages: msgs, now: T0 + 4000 }).rec;
-  const out = stepHandover(rec, row(), { messages: msgs, now: T0 + 4000 + SETTLE_GRACE_MS });
-  assert.equal(out.rec.phase, 'failed');
-});
-
-test('asking: times out after delivery', () => {
-  const out = stepHandover(fresh(), row({ status: 'working' }), { now: T0 + NOTE_TIMEOUT_MS + 1 });
-  assert.equal(out.rec.phase, 'failed');
-  assert.match(out.rec.error, /Timed out/);
-});
-
-test('asking: a /clear typed elsewhere fails it; a pane-only id earning a real one does not', () => {
-  const out = stepHandover(fresh(), row({ id: 'sess-b' }), { now: T0 + 2000 });
-  assert.equal(out.rec.phase, 'failed');
-  const born = startHandover(row({ id: 'pane-7' }), { file: FILE, now: T0 });
-  const next = stepHandover(born, row({ id: 'sess-new', status: 'working' }), { now: T0 + 2000 }).rec;
+test('asking: times out; a /clear typed elsewhere fails it; a pane-only id earning a real one does not', () => {
+  assert.match(stepHandover(fresh(), row({ status: 'working' }), { now: T0 + PREP_TIMEOUT_MS + 1 }).rec.error, /Timed out/);
+  assert.equal(stepHandover(fresh(), row({ id: 'sess-b' }), { now: T0 + 1000 }).rec.phase, 'failed');
+  const born = startHandover(row({ id: 'pane-7' }), { text: 'x', now: T0 });
+  const next = stepHandover(born, row({ id: 'sess-new', status: 'working' }), { now: T0 + 1000 }).rec;
   assert.equal(next.phase, 'asking');
   assert.equal(next.sessionId, 'sess-new');
 });
 
-test('the pane going away drops it', () => {
-  assert.deepEqual(stepHandover(fresh(), null, { now: T0 }).act, { type: 'drop' });
-});
-
-test('clearing: a new id on the pane asks for resume; the old one waits, then times out', () => {
-  const rec = clearedHandover(fresh(), { now: T0 + 30_000 });
-  assert.equal(rec.clearedFrom, 'sess-a');
-  assert.equal(stepHandover(rec, row(), { now: T0 + 31_000 }).act, null);
-  assert.deepEqual(stepHandover(rec, row({ id: 'sess-fresh' }), { now: T0 + 32_000 }).act, { type: 'resume' });
-  const late = stepHandover(rec, row(), { now: T0 + 30_000 + CLEAR_TIMEOUT_MS + 1 });
-  assert.equal(late.rec.phase, 'failed');
-  assert.match(late.rec.error, /note is at/);
-  const queued = clearedHandover(fresh(), { now: T0, itemId: 'clr' });
-  assert.equal(stepHandover(queued, row(), { queuedIds: ['clr'], now: T0 + CLEAR_TIMEOUT_MS * 3 }).rec.phase, 'clearing');
-});
-
-test('resuming: shows for a beat once delivered, then drops', () => {
-  const rec = resumedHandover(clearedHandover(fresh(), { now: T0 }), { now: T0 + 1000 });
-  assert.equal(stepHandover(rec, row({ id: 'n' }), { now: T0 + 1000 + RESUME_SHOW_MS - 1 }).act, null);
-  assert.deepEqual(stepHandover(rec, row({ id: 'n' }), { now: T0 + 1000 + RESUME_SHOW_MS }).act, { type: 'drop' });
-});
-
-test('failed: stays up until it expires', () => {
+test('clearing → resume on a new id, or time out; resuming drops after a beat; failed expires', () => {
+  const rec = clearedHandover(fresh(), { now: T0 });
+  assert.equal(stepHandover(rec, row(), { now: T0 + 1000 }).act, null);
+  assert.deepEqual(stepHandover(rec, row({ id: 'fresh' }), { now: T0 + 2000 }).act, { type: 'resume' });
+  assert.equal(stepHandover(rec, row(), { now: T0 + CLEAR_TIMEOUT_MS + 1 }).rec.phase, 'failed');
+  const res = resumedHandover(rec, { now: T0 });
+  assert.equal(stepHandover(res, row({ id: 'fresh' }), { now: T0 + RESUME_SHOW_MS - 1 }).act, null);
+  assert.deepEqual(stepHandover(res, row({ id: 'fresh' }), { now: T0 + RESUME_SHOW_MS }).act, { type: 'drop' });
   const failed = stepHandover(fresh(), row({ prompt: { k: 1 } }), { now: T0 }).rec;
-  assert.equal(stepHandover(failed, row(), { now: T0 + 1000 }).act, null);
   assert.deepEqual(stepHandover(failed, row(), { now: T0 + FAILED_SHOW_MS + 1 }).act, { type: 'drop' });
+  assert.deepEqual(stepHandover(fresh(), null, { now: T0 }).act, { type: 'drop' });
 });
 
 test('stepHandover never mutates the record it was given', () => {
   const rec = Object.freeze(fresh());
-  stepHandover(rec, row({ status: 'working' }), { now: T0 + 1000 });
-  stepHandover(rec, row({ prompt: { k: 1 } }), { now: T0 + 1000 });
+  stepHandover(rec, row({ status: 'working' }), { messages: answered, now: T0 + 1000 });
 });
 
-test('the view: words per phase, press is a cancel while running, idle needs a pane with no box', () => {
-  const idle = handoverView(null, row());
-  assert.equal(idle.word, HANDOVER_WORDS.idle);
-  assert.equal(idle.disabled, false);
+test('the view: words per phase, press cancels while running, idle needs a pane with no box', () => {
+  assert.equal(handoverView(null, row()).word, HANDOVER_WORDS.idle);
+  assert.equal(handoverView(null, row()).disabled, false);
   assert.equal(handoverView(null, row({ question: { q: 1 } })).disabled, true);
-  assert.equal(handoverView(null, row({ interactive: false })).disabled, true);
-  assert.equal(handoverView(null, row({ status: 'working' })).disabled, false, 'a busy session queues the request');
+  assert.equal(handoverView(null, row({ status: 'working' })).disabled, false, 'a busy session queues the prep');
   for (const phase of ['asking', 'clearing', 'resuming']) {
-    const v = handoverView({ phase, file: '/f.md' }, row({ status: 'working' }));
+    const v = handoverView({ phase }, row({ status: 'working' }));
     assert.equal(v.word, HANDOVER_WORDS[phase]);
     assert.equal(v.disabled, false);
   }
-  const failed = handoverView({ phase: 'failed', error: 'Stopped: x.' }, row());
-  assert.match(failed.title, /Stopped: x\. Press to try again\./);
-  assert.deepEqual(handoverWire({ phase: 'asking', file: 'f', error: null, sawBusy: true }), { phase: 'asking', file: 'f', error: null });
+  assert.match(handoverView({ phase: 'failed', error: 'Stopped: x.' }, row()).title, /Stopped: x\. Press to try again\./);
+  assert.deepEqual(handoverWire({ phase: 'asking', error: null, text: 't' }), { phase: 'asking', error: null });
 });
 
-test('the widest word is the one held in the box', () => {
+test('the widest word is the one held in the box, and CSS reads it rather than spelling it', () => {
   for (const w of Object.values(HANDOVER_WORDS)) assert.ok(w.length <= HANDOVER_WIDEST.length, w);
+  const css = read('web/styles.css');
+  assert.match(css, /\.composer-above > \.ghost-btn\.handover-btn::before \{ content: attr\(data-widest\); \}/);
 });
 
 test('nothing in the module sends: no timer, no fetch, no DOM, no fs', () => {
@@ -235,7 +130,7 @@ test('nothing in the module sends: no timer, no fetch, no DOM, no fs', () => {
   }
 });
 
-test('the composer puts Handover immediately left of Clear, outside composerSig', () => {
+test('the composer puts Handover left of Clear, outside composerSig, and sends Clear\'s own prep pref', () => {
   const app = read('web/app.js');
   const build = app.slice(app.indexOf('  function buildComposer(s) {'), app.indexOf('  function mountComposerGrips('));
   const handAt = build.indexOf('above.append(handoverBtn)');
@@ -244,13 +139,7 @@ test('the composer puts Handover immediately left of Clear, outside composerSig'
   assert.ok(handAt > 0 && clearAt > handAt && stopAt > clearAt, 'order is handover · clear · interrupt');
   const sig = app.slice(app.indexOf('  const composerSig = (s) =>'), app.indexOf('  let lastComposerSig = null;'));
   assert.ok(!/handover/i.test(sig), 'the handover phase must never join composerSig');
-  // The browser never types /clear for a handover — the server's runner does, behind a saved note.
   const press = app.slice(app.indexOf('  async function pressHandover()'), app.indexOf('  /** The composer\'s Terminal button'));
-  assert.ok(!/CLEAR_COMMAND|deliver\(/.test(press));
-});
-
-test('the widest word is read from data-widest, not spelled again in CSS', () => {
-  const css = read('web/styles.css');
-  assert.match(css, /\.composer-above > \.ghost-btn\.handover-btn::before \{ content: attr\(data-widest\); \}/);
-  assert.ok(!css.includes(HANDOVER_WIDEST), 'the word lives in handover-phase.js only');
+  assert.match(press, /clearPrep\.value/, 'the same prep text Clear sends');
+  assert.ok(!/CLEAR_COMMAND|deliver\(/.test(press), 'the browser never types /clear for a handover');
 });

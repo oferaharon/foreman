@@ -112,32 +112,3 @@ deciding after the interrupt, which is what the freeze waits for. Hibernation's 
 messages are a different store (`takeHeld`) and are not frozen by anything here.
 
 *Guards:* `server/queue.js` (`freeze`, `due`, `urgent`) · `server/queue-flush.js` (`interruptPane`) · `POST /api/sessions/:id/key` · `mcp/foreman.js` (`worker_interrupt`, `worker_queue`).
-
-## A session cannot touch the state dir without a box
-
-**A session cannot write *or read* under `~/.foreman/` without a permission box unless its
-launch settings grant it, and a running session never picks up a grant — MEASURED on
-v2.1.337.** A plain session in the sandbox's `alpha`, `--permission-mode default`, asked to
-`Write` a note outside its folder drew *"Do you want to create new.md?"*; the fresh session
-after `/clear`, asked to `Read` the saved note, drew *"Read file … Do you want to proceed?"*.
-Auto mode let both through on the classifier's say-so, which is not something a button can
-count on. (An earlier probe looked as if the Read went through: it had been issued in
-parallel with the Write's box, and the Escape that answered the Write cancelled both.)
-
-With `Edit(//<dir>/**)` and `Read(//<dir>/**)` in the session's `--settings`, the same Write
-and Read in the same mode ran with no box at all. So every role the panel launches carries
-exactly that pair on `<stateDir>/handovers/` (`handoverRules`, `server/team.js`) — `Edit`,
-because `Write(path)` rules match nothing (`team-machinery.md#path-permission-rules`), and a
-subfolder beside `teams/` and `worktrees/`, so no lead or planner deny sits above it
-(`test/team.test.js` checks both stances).
-
-**The grant arrives only with a launch.** The same file rewritten under a running session —
-in place, the grant added — still drew the box ~35 s later. So a session launched before
-this rule, or started outside the panel, has no grant until it is relaunched. For those the
-Handover button **stops rather than falls back**: the box it hits asks to create the note's
-own file, whose timestamped name nothing else on the Mac uses, so `noteBoxed` recognises it
-and the button says *no handover grant — relaunch it*. Nothing answers the box. The earlier
-fallback (the note as a marked-up reply, pasted whole into the fresh session) is gone on the
-maintainer's word: the note is long, and the fresh session gets one line pointing at it.
-
-*Guards:* `server/team.js` (`handoverRules`, `handoversDir`) · `server/dispatch.js` (`writeWorkerSettings`) · `server/session-launch.js` (`sessionSettings`) · `web/handover-phase.js` (`noteBoxed`, `NO_GRANT`).

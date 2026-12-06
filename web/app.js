@@ -16806,8 +16806,8 @@ function createPane(slot, host) {
     let termBtn = null;
     if (s.interactive) {
       /*
-       * Handover, immediately left of Clear: one press asks for a note, saves it, `/clear`s
-       * and tells the fresh session to read it (`server/handover.js`). Clear's never-moves
+       * Handover, immediately left of Clear: Clear's prep, `/clear` once answered, then
+       * "welcome back", in one press (`server/handover.js`). Clear's never-moves
        * treatment, with the widest word read from `data-widest` so it is spelled once, in
        * `handover-phase.js`. Its phase is the server's, on the roster frame — outside this
        * rebuilt tree and outside `composerSig`; `paintHandoverButton` draws it.
@@ -17078,7 +17078,10 @@ function createPane(slot, host) {
     btn.dataset.pending = '1';
     paintHandoverButton();
     try {
-      const res = await fetch(`/api/sessions/${s.id}/handover`, { method: running ? 'DELETE' : 'POST' });
+      // Clear's own prep text, the same per-browser pref Clear's first press sends.
+      const res = await fetch(`/api/sessions/${s.id}/handover`, running
+        ? { method: 'DELETE' }
+        : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: clearPrep.value }) });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) showSendError(body.error || `Handover failed (${res.status}).`);
       else if (body.handover && s.paneId) state.handovers = { ...state.handovers, [s.paneId]: body.handover };

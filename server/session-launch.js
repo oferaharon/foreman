@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { CONFIG_FILE, PORT, STATE_DIR } from './config.js';
 import { readConfigFile, resolveLaunchModel } from './settings-file.js';
 import { NODE_BINARY } from './node-binary.js';
-import { handoverRules } from './team.js';
 
 /**
  * What an **ordinary** session the panel launches is told, and the one tool server it gets.
@@ -171,14 +170,13 @@ export function sessionMcpConfig({ port = PORT, repo = PANEL_REPO, node = NODE_B
 /**
  * The standalone permission stance, as an object.
  *
- * Two grants: an allow for `mcp__foreman`, the bare server form — confirmed against the
+ * One rule: an allow for `mcp__foreman`, the bare server form — confirmed against the
  * installed Claude Code's own docs (`### MCP`, permissions page, v2.1.257) to match every
- * tool a server exposes, so it needs no update when `SESSION_TOOLS` gains one — and read
- * and write on the Handover button's folder (`handoverRules`, team.js). Nothing else: no
- * deny, no other allow. See the module header for why this exists.
+ * tool a server exposes, so it needs no update when `SESSION_TOOLS` gains one. Nothing
+ * else: no deny, no other allow. See the module header for why this exists.
  */
 export function sessionSettings() {
-  return { permissions: { allow: ['mcp__foreman', ...handoverRules()] } };
+  return { permissions: { allow: ['mcp__foreman'] } };
 }
 
 /** Write all three files. Returns the three paths. */

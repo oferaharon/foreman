@@ -275,8 +275,7 @@ fires.
 The row now holds four buttons — **handover · clear · interrupt · open a Terminal** — and
 each keeps interrupt's promise. Handover's widest word is read from `data-widest`
 (`HANDOVER_WIDEST`), so it is spelled once; measured in headless Chrome against a scratch
-panel, interrupt's and clear's rects were identical to the subpixel across `handover` →
-`writing note…` → `clearing…` → `resuming…` → `handover`, at 1400 and 760 px wide. Its phase
+panel, interrupt's and clear's rects did not move across every handover phase. Its phase
 is the server's (`handovers` on the roster frame), never `composerSig`'s. Clear's word changes three ways, so `.clear-btn::before` holds
 `preparing…`, its widest, in the same grid cell as the live word; the Terminal copy is
 always present and only ever disabled, because a button appearing at the right end of a

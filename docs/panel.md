@@ -974,25 +974,15 @@ reload also resets it, since the phase is held in the page only. The button keep
 
 ### Handing over before a clear
 
-**Handover**, left of clear, is the same ritual with a memory, in one press and no further
-input. It asks the session to write a handover note — what it was doing, decisions, open
-items and asks, the next step, where its durable files are — to
-`<stateDir>/handovers/<session name>/<timestamp>.md`; types `/clear` only once that file
-exists with something in it and the turn is over; and when the pane shows a new session id
-types one short line telling the fresh conversation to read the note first. The note itself
-is never pasted. The button reads **writing note…**, **clearing…**, **resuming…**, then
-**handover** again; pressing it mid-way cancels, and takes back anything of its own still
-queued (a queued `/clear` included). It stops and says so — **handover ✕**, the reason on
-hover, a press to retry — when a permission, question, plan or dialog box appears after the
-request, when the turn ends without the file, or after 15 minutes; none of those ever types
-`/clear`. The sequence runs in the server, so closing the tab does not strand it and every
-window shows the same phase; a panel restart forgets one in flight. Desktop only — the phone
-has no clear button either.
-
-Every session the panel launches may read and write that folder without a box. One launched
-before that grant existed, or started outside the panel, gets a box asking to create the
-note; the button stops there and says to relaunch it
-([sending.md](traps/sending.md#a-session-cannot-touch-the-state-dir-without-a-box)).
+**Handover**, left of clear, is clear's two presses in one, plus a line after. It sends
+clear's own prep message (the same *Clear button* setting), waits for the session to answer
+and go idle exactly as clear's **clear now** does, types `/clear`, and when the fresh
+session is up types *welcome back*. Where the session keeps its handover is its own call.
+The button reads **preparing…**, **clearing…**, **resuming…**; a press mid-way cancels and
+takes back anything of its own still queued. A box, a cleared-elsewhere session or a
+15-minute wait stops it — **stopped**, the reason on hover — and nothing is cleared before
+the prep is answered. It runs in the server, so closing the tab does not strand it. Desktop
+only; the phone has no clear button.
 
 ### Suggested prompts
 
