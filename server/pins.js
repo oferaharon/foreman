@@ -222,7 +222,9 @@ function dropReason(pin, { replaced, created, now, readAt }) {
   if (replaced) {
     return `prune: birthday mismatch (pin born ${pin.paneCreatedMs}, pane now born ${created}${now?.tmuxSession ? ` as ${now.tmuxSession}` : ''}); ${age}`;
   }
-  const where = now ? `pane still there running \`${now.command}\`, not claude` : 'pane not in tmux';
+  let where = 'pane not in tmux';
+  if (now && now.command === undefined) where = "tmux's line for the pane was cut short, so its command could not be read";
+  else if (now) where = `pane still there running \`${now.command}\`, not claude`;
   // A pin made after the poll asked tmux is being judged against a list that could not hold it.
   const late = readAt != null && pin.at >= readAt ? '; pinned AFTER this poll read tmux' : '';
   return `prune: gone (${where}); ${age}${late}`;
