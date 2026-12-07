@@ -361,3 +361,76 @@ test('a relaunch carried by the drawn order still puts each pin back where its n
   assert.deepEqual(carryPinOrder(wanted, woke, new Set(['%9'])), ['%1', '%9', '%2']);
   assert.deepEqual(carryPinOrder(['s', 'x', 'y'], woke, new Set(['%9'])), ['%9', '%1', '%2'], 'drawn at the top');
 });
+
+/* ----------------------------------------------------------------- trail --- */
+
+const logged = () => {
+  const lines = [];
+  return { lines, opts: { log: (l) => lines.push(l) } };
+};
+
+test('every change writes one pin: line, and a change to nothing writes none', () => {
+  const { lines, opts } = logged();
+  const p = new PinStore(tmpStore(), opts);
+  p.set('%1', true, { paneCreatedMs: 1000, name: 'foreman-alpha-main', why: 'UI pin' });
+  p.set('%1', true, { paneCreatedMs: 1000, name: 'foreman-alpha-main', why: 'UI pin' });
+  p.set('%9', false, { why: 'UI unpin' });
+  p.prune(new Map([['%1', 1000]]));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^pin: \S+Z pinned %1 foreman-alpha-main — UI pin$/);
+  p.set('%1', true, { paneCreatedMs: 2000, name: 'foreman-beta-main', why: 'lead launch (wake)' });
+  assert.match(lines[1], / replaced-stale %1 foreman-beta-main — lead launch \(wake\); the pin on file was foreman-alpha-main/);
+  p.set('%2', true, { name: 'foreman-gamma-master', why: 'UI pin' });
+  p.reorder(['%2', '%1'], { why: 'UI drag' });
+  assert.match(lines[3], / reordered %2 foreman-gamma-master, %1 foreman-beta-main — UI drag$/);
+  assert.equal(lines.length, 4);
+  p.stop();
+});
+
+test('prune says gone, not claude, birthday mismatch, or pinned after tmux was read', () => {
+  const { lines, opts } = logged();
+  const p = new PinStore(tmpStore(), opts);
+  const pin = (id, name, born) => p.set(id, true, { name, paneCreatedMs: born, now: 5000 });
+  pin('%1', 'foreman-alpha-main', 1000);
+  pin('%2', 'foreman-beta-main', 1000);
+  pin('%3', 'foreman-gamma-master', 1000);
+  pin('%4', 'foreman-alpha-two', 1000);
+  lines.length = 0;
+  const panes = [{ paneId: '%2', tmuxSession: 'foreman-beta-main', command: 'zsh' }];
+  p.prune(new Map([['%3', 2000], ['%4', 1000]]), { panes, readAt: 9000 });
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], / dropped %1 foreman-alpha-main — prune: gone \(pane not in tmux\)/);
+  assert.match(lines[1], / dropped %2 foreman-beta-main — prune: gone \(pane still there running `zsh`, not claude\)/);
+  assert.match(lines[2], / dropped %3 foreman-gamma-master — prune: birthday mismatch/);
+  assert.doesNotMatch(lines.join('\n'), /AFTER/);
+  p.prune(new Map(), { readAt: 4000 });
+  assert.match(lines[3], /%4 .*pinned AFTER this poll read tmux/);
+  p.prune(new Map());
+  assert.equal(lines.length, 4);
+  p.stop();
+});
+
+test('a pane with no name at pin time is named from the roster, and the name survives a restart', () => {
+  const file = tmpStore();
+  const p = new PinStore(file);
+  p.set('%1', true);
+  p.prune(new Map([['%1', null]]), { panes: [{ paneId: '%1', tmuxSession: 'foreman-alpha-main' }] });
+  p.stop();
+  const { lines, opts } = logged();
+  const q = new PinStore(file, opts);
+  q.prune(new Map());
+  assert.match(lines[0], / dropped %1 foreman-alpha-main — prune: gone/);
+  q.stop();
+});
+
+test('an entry skipped on load is said, and a missing file is not', () => {
+  const file = tmpStore();
+  const quiet = logged();
+  new PinStore(file, quiet.opts).stop();
+  assert.deepEqual(quiet.lines, []);
+  fs.writeFileSync(file, JSON.stringify({ '%1': { at: 'x' } }));
+  const { lines, opts } = logged();
+  new PinStore(file, opts).stop();
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], / dropped %1 .* — load: skipped/);
+});

@@ -2,7 +2,7 @@ import path from 'node:path';
 import fsp from 'node:fs/promises';
 import { EventEmitter } from 'node:events';
 import { RECENT_WINDOW_MS, ROSTER_POLL_MS, SESSION_PREFIX } from './config.js';
-import { listClaudePanes, readGhost, readPaneState } from './tmux.js';
+import { listPanes, readGhost, readPaneState, runsClaude } from './tmux.js';
 import { bindPanes, unboundReason } from './binding.js';
 import { defaultSessionTitle } from './git.js';
 import { shellConfigMtime } from './wrapper.js';
@@ -436,7 +436,10 @@ export class SessionRegistry extends EventEmitter {
 
 
   async refresh() {
-    const panes = await listClaudePanes();
+    // `listClaudePanes`, spelled out so the pin trail can say what a dropped pane was doing.
+    const readAt = Date.now();
+    const allPanes = await listPanes();
+    const panes = allPanes.filter((p) => runsClaude(p.command));
 
     // Which account each pane runs on, read *before* the scan: a config dir seen here for the
     // first time joins the known list now, so this very poll scans its root rather than the
@@ -455,7 +458,7 @@ export class SessionRegistry extends EventEmitter {
     if (panes.length) {
       const live = new Map(panes.map((p) => [p.paneId, p.createdMs || null]));
       this.queue?.prune(live);
-      this.pins?.prune(live);
+      this.pins?.prune(live, { panes: allPanes, readAt });
       for (const paneId of this.bypassing.keys()) {
         if (!live.has(paneId)) this.bypassing.delete(paneId);
       }

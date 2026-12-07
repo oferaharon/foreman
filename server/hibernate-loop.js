@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { CronWitness, IdleClock, hibernateMs, idleSince, readSchedulerLock, sleepRecord, sleepVerdict } from './hibernate.js';
 import { heldBy } from './snapshot.js';
+import { pinLine } from './pins.js';
 import { runsClaude } from './tmux.js';
 
 /*
@@ -332,7 +333,14 @@ export class Hibernator {
       this.deps.log(`hibernate: ${name} left awake — ${why}`);
       return { slept: null, tried: true, why };
     };
+    // The pin trail: once, when a pinned session's sleep sticks — where its pin will go back.
+    const notePin = () => {
+      if (!record.pinned) return;
+      const where = record.pinAfter ? `under ${record.pinAfter}` : 'at the top';
+      this.deps.log(pinLine('slept', row.paneId, name, `hibernation: pinned session put to sleep, recorded ${where} (pinAfter=${record.pinAfter ?? 'null'})`));
+    };
     const asleep = (how = '') => {
+      notePin();
       this.deps.log(`hibernate: ${name} is asleep (idle since ${new Date(record.idleSince).toISOString()})${how}`);
       this.deps.onSlept(record);
       return { slept: record, tried: true };
@@ -342,6 +350,7 @@ export class Hibernator {
     const settle = (outcome, why) => {
       if (outcome === 'gone') return asleep(` — ${why}, but it exited`);
       if (outcome === 'alive') return giveUp(why);
+      notePin();
       this.deps.log(`hibernate: ${name} kept asleep — ${why}, and whether it exited could not be told; the record stays so it can be woken or forgotten`);
       return { slept: null, kept: record, tried: true, why };
     };

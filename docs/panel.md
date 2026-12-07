@@ -243,6 +243,11 @@ not inherit the old one. The order lives in the same file (an `order` on each pi
 `POST /api/pins/order` writes it, and refuses any list that is not exactly the pins that
 exist, rearranged.
 
+Every change to who is pinned, or in what order, is one line in the panel's log under the
+prefix `pin:` — the time, what happened (`pinned`, `unpinned`, `dropped`, `replaced-stale`,
+`reordered`, plus `slept` / `woke` for a pinned sleeper), the pane id and session name, and
+which path did it. A pin that went missing is `grep 'pin:' ~/Library/Logs/foreman.log`.
+
 ### Starting a session
 
 `+ new` in the rail head opens a small dialog with four things: an optional **label**, a
