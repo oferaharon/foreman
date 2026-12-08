@@ -6,6 +6,7 @@ import {
   decide,
   eligible,
   eventLine,
+  freshState,
   IDLE_SETTLE_MS,
   knownPct,
   trulyIdle,
@@ -34,8 +35,11 @@ const row = (over = {}) => ({
   ...over,
 });
 
+/** A conversation that has already finished its first turn. */
+const turned = (sessionId = 'sess-a') => ({ ...freshState(sessionId), sawWorking: true, turnDone: true });
+
 /** Walk `decide` over a list of rows a beat apart; returns every beat's answer. */
-function walk(rows, { start = T0, step = 2000, state = null, running = false } = {}) {
+function walk(rows, { start = T0, step = 2000, state = turned(), running = false } = {}) {
   const out = [];
   let st = state;
   rows.forEach((r, i) => {
@@ -78,7 +82,7 @@ test('arms at 80% once, and fires only after a true idle has held', () => {
 
 test('never fires on a box, a dialog, a queue, a frozen queue, or a running handover', () => {
   const armedIdle = (over) => {
-    const a = decide(null, row({ contextPct: 85, ...over }), { now: T0 });
+    const a = decide(turned(), row({ contextPct: 85, ...over }), { now: T0 });
     return decide(a.state, row({ contextPct: 85, ...over }), { now: T0 + IDLE_SETTLE_MS + 1 });
   };
   assert.equal(armedIdle({}).fire, true);
@@ -94,12 +98,12 @@ test('never fires on a box, a dialog, a queue, a frozen queue, or a running hand
     assert.equal(trulyIdle(row(over)), false, JSON.stringify(over));
     assert.equal(armedIdle(over).fire, false, JSON.stringify(over));
   }
-  const a = decide(null, row({ contextPct: 85 }), { now: T0 });
+  const a = decide(turned(), row({ contextPct: 85 }), { now: T0 });
   assert.equal(decide(a.state, row({ contextPct: 85 }), { now: T0 + IDLE_SETTLE_MS + 1, running: true }).fire, false);
 });
 
 test('a spent conversation does not re-fire until the footer drops under 80 and crosses again', () => {
-  const a = decide(null, row({ contextPct: 85 }), { now: T0 });
+  const a = decide(turned(), row({ contextPct: 85 }), { now: T0 });
   const spent = { ...a.state, spent: true };
   const still = decide(spent, row({ contextPct: 88 }), { now: T0 + 60_000 });
   assert.equal(still.fire, false);
@@ -152,12 +156,23 @@ function bench({ on = true, composer = true, startThrows = null } = {}) {
     log: (l) => lines.push(l),
     now: () => clock,
   });
-  return { auto, recs, started, events, lines, advance: (ms) => (clock += ms) };
+  const advance = (ms) => (clock += ms);
+  /** Every row's first turn: seen working, then idle long enough, all under 80. */
+  const warm = async (...rows) => {
+    await auto.tick(rows.map((r) => ({ ...r, status: 'working', contextPct: 50 })));
+    advance(2000);
+    await auto.tick(rows.map((r) => ({ ...r, contextPct: 50 })));
+    advance(IDLE_SETTLE_MS + 1);
+    await auto.tick(rows.map((r) => ({ ...r, contextPct: 50 })));
+  };
+  return { auto, recs, started, events, lines, advance, warm };
 }
 
 test('the trigger presses the runner once, logs armed → fired → cleared → resumed, and no message text', async () => {
   const b = bench();
   const worker = (over) => row({ paneId: '%9', tmuxSession: 'alpha-w1', team: { role: 'worker', repo: '/x/alpha', task: 'task-1' }, ...over });
+  await b.warm(worker());
+  await b.auto.tick([worker({ contextPct: 84, status: 'working' })]);
   await b.auto.tick([worker({ contextPct: 84 })]);
   b.advance(IDLE_SETTLE_MS + 1);
   await b.auto.tick([worker({ contextPct: 84 })]);
@@ -189,6 +204,7 @@ test('the trigger presses the runner once, logs armed → fired → cleared → 
 
 test('switched off it observes and fires nothing; a plain session is never touched', async () => {
   const b = bench({ on: false });
+  await b.warm(row(), row({ paneId: '%3', team: null }));
   await b.auto.tick([row({ contextPct: 90 }), row({ paneId: '%3', team: null, contextPct: 95 })]);
   b.advance(IDLE_SETTLE_MS + 1);
   await b.auto.tick([row({ contextPct: 90 }), row({ paneId: '%3', team: null, contextPct: 95 })]);
@@ -198,12 +214,14 @@ test('switched off it observes and fires nothing; a plain session is never touch
 
 test('a half-typed terminal line or an unreadable one waits; a failed start is logged and spends the conversation', async () => {
   const typed = bench({ composer: false });
+  await typed.warm(row());
   await typed.auto.tick([row({ contextPct: 90 })]);
   typed.advance(IDLE_SETTLE_MS + 1);
   await typed.auto.tick([row({ contextPct: 90 })]);
   assert.deepEqual(typed.started, []);
 
   const refused = bench({ startThrows: 'A handover is already running here.' });
+  await refused.warm(row());
   await refused.auto.tick([row({ contextPct: 90 })]);
   refused.advance(IDLE_SETTLE_MS + 1);
   await refused.auto.tick([row({ contextPct: 90 })]);
@@ -215,6 +233,7 @@ test('a half-typed terminal line or an unreadable one waits; a failed start is l
 
 test('a runner failure is logged with its reason; a manual press is logged and followed', async () => {
   const b = bench();
+  await b.warm(row());
   await b.auto.tick([row({ contextPct: 86 })]);
   b.advance(IDLE_SETTLE_MS + 1);
   await b.auto.tick([row({ contextPct: 86 })]);
@@ -229,6 +248,27 @@ test('a runner failure is logged with its reason; a manual press is logged and f
   m.recs.set('%7', { phase: 'failed', error: 'Timed out waiting for the answer. Nothing was cleared.' });
   await m.auto.tick([row({ contextPct: 40 })]);
   assert.deepEqual(m.events.map((e) => [e.event, e.trigger]), [['manual', undefined], ['failed', 'manual']]);
+});
+
+test('a stale reading on a new session id does not arm or fire until its first turn is over', async () => {
+  const b = bench();
+  await b.warm(row());
+  // `/clear`: a new id, still wearing the old conversation's footer, idle well past the settle.
+  const fresh = (over) => row({ id: 'sess-b', contextPct: 84, ...over });
+  await b.auto.tick([fresh()]);
+  b.advance(IDLE_SETTLE_MS * 3);
+  await b.auto.tick([fresh()]);
+  // The first turn, then an idle that has not held yet.
+  await b.auto.tick([fresh({ status: 'working' })]);
+  b.advance(2000);
+  await b.auto.tick([fresh()]);
+  assert.deepEqual(b.events, []);
+  assert.deepEqual(b.started, []);
+  // Held, with a real reading that is still over: now it counts.
+  b.advance(IDLE_SETTLE_MS + 1);
+  await b.auto.tick([fresh({ contextPct: 82 })]);
+  assert.deepEqual(b.events.map((e) => [e.event, e.contextPct]), [['armed', 82], ['fired', 82]]);
+  assert.deepEqual(b.started, ['%7']);
 });
 
 test('eventLine is one short line, the pin: lines\' shape', () => {
