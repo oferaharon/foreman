@@ -183,10 +183,10 @@ export class PinStore {
   /**
    * Forget panes that are gone, and panes that are only nominally the same.
    *
-   * @param {Map<string, number|null>} livePanes paneId -> tmux session creation time
-   * @param {{panes?: Array<{paneId: string, tmuxSession?: string, command?: string}>,
-   *          readAt?: number|null}} [ctx] for the trail only, and nothing here decides on it:
-   *   every pane tmux listed (Claude or not), and when it was asked
+   * @param {Map<string, number|null>} livePanes paneId -> tmux session creation time, for
+   *   every pane that exists, whatever it is running
+   * @param {{panes?: Array<{paneId: string, tmuxSession?: string}>, readAt?: number|null}} [ctx]
+   *   for the trail only, and nothing here decides on it: names, and when tmux was asked
    */
   prune(livePanes, { panes = [], readAt = null } = {}) {
     const seen = new Map(panes.map((p) => [p.paneId, p]));
@@ -222,12 +222,9 @@ function dropReason(pin, { replaced, created, now, readAt }) {
   if (replaced) {
     return `prune: birthday mismatch (pin born ${pin.paneCreatedMs}, pane now born ${created}${now?.tmuxSession ? ` as ${now.tmuxSession}` : ''}); ${age}`;
   }
-  let where = 'pane not in tmux';
-  if (now && now.command === undefined) where = "tmux's line for the pane was cut short, so its command could not be read";
-  else if (now) where = `pane still there running \`${now.command}\`, not claude`;
   // A pin made after the poll asked tmux is being judged against a list that could not hold it.
   const late = readAt != null && pin.at >= readAt ? '; pinned AFTER this poll read tmux' : '';
-  return `prune: gone (${where}); ${age}${late}`;
+  return `prune: gone (pane not in tmux); ${age}${late}`;
 }
 
 /**

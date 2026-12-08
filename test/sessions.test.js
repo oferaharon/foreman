@@ -4,7 +4,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { tmpdir } from 'node:os';
 import { forgeSummary, resetForgeCache } from '../server/forge.js';
-import { forgesFor, rememberFooter, openTaskFor, workerTeam, SessionRegistry } from '../server/sessions.js';
+import { forgesFor, rememberFooter, openTaskFor, workerTeam, SessionRegistry, pruneToPanes } from '../server/sessions.js';
+import { PinStore } from '../server/pins.js';
+import { MessageQueue } from '../server/queue.js';
 
 /*
  * Model and `ctx:` are scraped off the composer footer, which a question box, a permission
@@ -344,4 +346,42 @@ test('pinned rows come first, in the pinned group’s own order', () => {
     row('d', { pinned: true, pinOrder: 1, lastActivity: 500 }),
   ]);
   assert.deepEqual(r.list().map((s) => s.id), ['c', 'd', 'a', 'b']);
+});
+
+/* -------------------------------------------------- what a poll may forget --- */
+
+test('a pane in tmux that does not read as claude keeps its pin and its queue', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(tmpdir(), 'foreman-prune-'));
+  const pins = new PinStore(path.join(dir, 'pins.json'));
+  const queue = new MessageQueue(path.join(dir, 'queue.json'));
+  t.after(() => {
+    pins.stop();
+    queue.stop();
+  });
+  pins.set('%1', true, { paneCreatedMs: 1000 });
+  queue.add('%1', 'later', { paneCreatedMs: 1000 });
+  const pane = (over) => ({ paneId: '%1', tmuxSession: 'foreman-alpha-lead', createdMs: 1000, ...over });
+  const kept = () => [pins.has('%1'), queue.list('%1').length];
+
+  // A shell, a foreground child, no name at all, and a line tmux cut short.
+  for (const over of [{ command: 'zsh' }, { command: 'git' }, { command: '' }, { command: undefined, createdMs: NaN }]) {
+    pruneToPanes([pane(over)], { queue, pins });
+    assert.deepEqual(kept(), [true, 1], JSON.stringify(over));
+  }
+  pruneToPanes([], { queue, pins });
+  assert.deepEqual(kept(), [true, 1], 'an empty list says nothing');
+
+  pruneToPanes([pane({ createdMs: 2000 })], { queue, pins });
+  assert.deepEqual(kept(), [false, 0], 'a new birthday is a different session');
+
+  pins.set('%1', true, { paneCreatedMs: 1000 });
+  queue.add('%1', 'later', { paneCreatedMs: 1000 });
+  pruneToPanes([pane({ paneId: '%2' })], { queue, pins });
+  assert.deepEqual(kept(), [false, 0], 'gone from tmux');
+});
+
+test('refresh prunes against every pane, not the Claude ones', async () => {
+  const src = await fsp.readFile(new URL('../server/sessions.js', import.meta.url), 'utf8');
+  assert.match(src, /pruneToPanes\(allPanes, /);
+  assert.doesNotMatch(src, /(queue|pins)\??\.prune\(live\b/);
 });

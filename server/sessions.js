@@ -156,6 +156,26 @@ export function rememberFooter(store, paneId, scrape) {
 }
 
 /**
+ * Forget the queued messages and pins of panes that no longer exist.
+ *
+ * Judged against **every** pane tmux lists, never the Claude-filtered roster: a pane whose
+ * foreground command does not read as `claude` for one poll is still there, and what was
+ * pinned or typed ahead for it cannot be got back once dropped.
+ *
+ * Never on an empty list. `tmux` returns nothing at all when its server is down or hiccups,
+ * and reading that as "every pane closed" would throw away everything typed ahead.
+ *
+ * @param {Array<{paneId: string, tmuxSession?: string, createdMs?: number}>} allPanes
+ * @param {{queue?: object|null, pins?: object|null, readAt?: number|null}} stores
+ */
+export function pruneToPanes(allPanes, { queue = null, pins = null, readAt = null }) {
+  if (!allPanes.length) return;
+  const existing = new Map(allPanes.map((p) => [p.paneId, p.createdMs || null]));
+  queue?.prune(existing);
+  pins?.prune(existing, { panes: allPanes, readAt });
+}
+
+/**
  * The roster: every Claude Code session currently running in a tmux pane.
  *
  * Only running ones. A transcript whose terminal has closed is history, and the panel
@@ -436,7 +456,8 @@ export class SessionRegistry extends EventEmitter {
 
 
   async refresh() {
-    // `listClaudePanes`, spelled out so the pin trail can say what a dropped pane was doing.
+    // Both lists off one read: the roster is the Claude panes, but whether a pane still
+    // *exists* is judged against all of them (`pruneToPanes`).
     const readAt = Date.now();
     const allPanes = await listPanes();
     const panes = allPanes.filter((p) => runsClaude(p.command));
@@ -452,13 +473,12 @@ export class SessionRegistry extends EventEmitter {
 
     const metas = await this.#scanTranscripts();
 
-    // Drop queues for panes that are gone, before anything reads one — but never on an
-    // empty roster. `tmux` returns nothing at all when its server is down or hiccups, and
-    // reading that as "every pane closed" would throw away everything typed ahead.
+    // Drop queues and pins for panes that are gone, before anything reads one.
+    pruneToPanes(allPanes, { queue: this.queue, pins: this.pins, readAt });
+
+    // These are only what was last read off a screen, so they follow the roster.
     if (panes.length) {
-      const live = new Map(panes.map((p) => [p.paneId, p.createdMs || null]));
-      this.queue?.prune(live);
-      this.pins?.prune(live, { panes: allPanes, readAt });
+      const live = new Set(panes.map((p) => p.paneId));
       for (const paneId of this.bypassing.keys()) {
         if (!live.has(paneId)) this.bypassing.delete(paneId);
       }
