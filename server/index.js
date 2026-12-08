@@ -155,6 +155,7 @@ import { Observer, isPeerPrompt, participant } from './observe.js';
 import { readTail } from './transcript.js';
 import { HandoverRunner } from './handover.js';
 import { AutoHandover, appendEvent, EVENTS_FILE_NAME } from './auto-handover.js';
+import { handoverEventsReply } from './handover-events.js';
 import { HibernateStore, HIBERNATE_CHOICES } from './hibernate.js';
 import { Hibernator } from './hibernate-loop.js';
 import { asleepItems, drawnPinnedNames, sleeperAnchors } from '../web/asleep.js';
@@ -816,6 +817,13 @@ registry.on('tick', (sessions) => {
     .catch((err) => console.error('[handover]', err.message))
     .then(() => autoHandover.tick(sessions))
     .catch((err) => console.error('[handover] auto:', err.message));
+});
+
+/** The handover log, paired into one row per attempt for Settings' Events table
+ *  (`handover-events.js`). Read-only: it writes nothing, settings least of all. */
+app.get('/api/handover-events', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(handoverEventsReply(path.join(STATE_DIR, EVENTS_FILE_NAME)));
 });
 
 /** Start a handover on this session's pane, or retry one that failed. `text` is the browser's

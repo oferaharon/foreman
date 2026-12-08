@@ -2623,7 +2623,19 @@ async function openSettings() {
     'handover-events.jsonl in the panel’s state folder.';
   ahText.append(ahTitle, ahHint);
   ahWrap.append(ahBox, ahText);
-  ahSec.append(ahCap, ahWrap);
+  // Events: the log above, read back as a table. A sibling of the label, not inside it, so a
+  // click on it can never reach the checkbox; it reads and never writes, so it is not wired
+  // to `save` and it stays usable from a LAN browser.
+  const ahLine = document.createElement('div');
+  ahLine.className = 'settings-ah-line';
+  const ahEvents = document.createElement('button');
+  ahEvents.type = 'button';
+  ahEvents.className = 'ghost-btn settings-ah-events';
+  ahEvents.textContent = 'Events';
+  ahEvents.title = 'Every handover so far, from handover-events.jsonl';
+  ahEvents.onclick = () => openHandoverEvents();
+  ahLine.append(ahWrap, ahEvents);
+  ahSec.append(ahCap, ahLine);
   body.append(ahSec);
 
   /*
@@ -6646,6 +6658,135 @@ function accountInstallBlock() {
       note.textContent = `Could not read the config folders: ${err.message}`;
     });
   return wrap;
+}
+
+/**
+ * The handover log as a table (`GET /api/handover-events`, paired by
+ * `server/handover-events.js`): one row per attempt, newest first. It opens over the settings
+ * box, so its Escape is taken on `window` in the capture phase — before the settings box's own
+ * `document` listener — and stopped there, closing this box and not both.
+ *
+ * Every cell is `textContent`: session names and reasons come off disk.
+ */
+async function openHandoverEvents() {
+  const back = document.createElement('div');
+  back.className = 'modal-back';
+  const box = document.createElement('div');
+  box.className = 'modal is-wide handover-events';
+  const h = document.createElement('h2');
+  h.textContent = 'Handover events';
+  const summary = document.createElement('p');
+  summary.className = 'field-hint handover-events-count';
+  summary.textContent = 'Reading the log…';
+  const scroll = document.createElement('div');
+  scroll.className = 'handover-events-scroll';
+  const row = document.createElement('div');
+  row.className = 'modal-row';
+  const shut = document.createElement('button');
+  shut.className = 'ghost-btn';
+  shut.textContent = 'close';
+  row.append(shut);
+  box.append(h, summary, scroll, row);
+
+  const close = () => {
+    back.remove();
+    window.removeEventListener('keydown', onKey, true);
+  };
+  function onKey(e) {
+    if (e.key !== 'Escape') return;
+    e.stopImmediatePropagation();
+    close();
+  }
+  window.addEventListener('keydown', onKey, true);
+  shut.onclick = close;
+  back.onmousedown = (e) => {
+    if (e.target === back) close();
+  };
+  back.append(box);
+  document.body.append(back);
+  shut.focus();
+
+  let out;
+  try {
+    const res = await fetch('/api/handover-events', { cache: 'no-store' });
+    out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.error || `The panel answered ${res.status}.`);
+  } catch (err) {
+    summary.className = 'modal-note err';
+    summary.textContent = `Could not read the handover log: ${err.message}`;
+    return;
+  }
+  const rows = Array.isArray(out.rows) ? out.rows : [];
+  if (!rows.length) {
+    summary.textContent = 'No handovers yet.';
+    return;
+  }
+  const c = out.counts || {};
+  summary.textContent = [
+    `${c.handovers || 0} handover${c.handovers === 1 ? '' : 's'}`,
+    `${c.done || 0} done`,
+    `${c.failed || 0} failed`,
+    c.pending ? `${c.pending} in progress` : '',
+    c.unknown ? `${c.unknown} no end logged` : '',
+    `${c.compactedFirst || 0} compacted first`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  // The name the rail draws for a session still on it; the tmux name for one that is gone.
+  const live = state.sessions || [];
+  const nameOf = (r) => {
+    const s =
+      live.find((x) => x.id && (x.id === r.newSessionId || x.id === r.sessionId)) ||
+      live.find((x) => r.session && x.tmuxSession === r.session);
+    return s?.title || r.session || r.sessionId || '—';
+  };
+  const pct = (v) => (typeof v === 'number' ? `${v}%` : '—');
+  const outcomeOf = (r) => {
+    if (r.outcome === 'done') return [r.unsettled ? 'done (unsettled)' : 'done', 'is-done'];
+    if (r.outcome === 'failed') return [`failed${r.reason ? ` — ${r.reason}` : ''}`, 'is-failed'];
+    if (r.outcome === 'compacted-first') return [`compacted first${r.afterFailure ? ' (after a failure)' : ''}${r.off ? ' (toggle off)' : ''}`, 'is-compacted'];
+    if (r.outcome === 'pending') return ['in progress, or no end logged', ''];
+    return ['no end logged', ''];
+  };
+
+  const table = document.createElement('table');
+  table.className = 'handover-events-table';
+  const thead = document.createElement('thead');
+  const hr = document.createElement('tr');
+  for (const t of ['Time', 'Session', 'Role', 'Team / repo', 'Trigger', 'Before', 'After', 'Outcome']) {
+    const th = document.createElement('th');
+    th.textContent = t;
+    hr.append(th);
+  }
+  thead.append(hr);
+  const tbody = document.createElement('tbody');
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+    const when = r.ts ? new Date(r.ts) : null;
+    const [outText, outCls] = outcomeOf(r);
+    const cells = [
+      when && !Number.isNaN(when.getTime()) ? when.toLocaleString() : '—',
+      nameOf(r),
+      r.role || '—',
+      r.repo || '—',
+      r.trigger || '—',
+      pct(r.beforePct),
+      pct(r.afterPct),
+      outText,
+    ];
+    cells.forEach((text, i) => {
+      const td = document.createElement('td');
+      td.textContent = text;
+      if (i === 3 && r.task) td.title = r.task;
+      if (i === 7) td.className = `handover-outcome ${outCls}`.trim();
+      if (i === 5 || i === 6) td.className = 'is-num';
+      tr.append(td);
+    });
+    tbody.append(tr);
+  }
+  table.append(thead, tbody);
+  scroll.append(table);
 }
 
 /** The Install confirm: every line of `installConfirmLines`, then the one button that writes. */
