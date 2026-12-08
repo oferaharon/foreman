@@ -876,6 +876,60 @@ body.row-dragging * { cursor: row-resize !important; }
   margin-bottom: 0.5rem;
 }
 
+/* The Automatic handover toggle with its Events button beside it. The button is a sibling of
+   the `<label>`, never inside it, so a click on it cannot reach the checkbox. */
+.settings-ah-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+.settings-ah-line > .settings-choice { flex: 1 1 auto; min-width: 0; }
+.settings-ah-events { flex: none; margin-top: 0.35rem; }
+
+/* The Events table: `.is-wide`'s document width, and the table alone scrolls sideways at a
+   narrow width rather than squeezing eight columns into wrapped stubs. No `hidden` toggles
+   in here, so nothing to lose to a `display` rule. */
+.handover-events-count { margin-top: 0; margin-bottom: 0.6rem; color: var(--ink-muted); }
+.handover-events-scroll {
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}
+.handover-events-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  line-height: 1.4;
+  color: var(--ink-muted);
+  /* `.modal`'s `overflow-wrap: anywhere` would break every cell to a letter a column. */
+  overflow-wrap: normal;
+}
+.handover-events-table th {
+  text-align: left;
+  font-weight: normal;
+  font-size: 0.6rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  background: var(--surface-sunk);
+  white-space: nowrap;
+}
+.handover-events-table th,
+.handover-events-table td {
+  padding: 0.3rem 0.55rem;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+.handover-events-table td { white-space: nowrap; }
+.handover-events-table tbody tr:last-child td { border-bottom: none; }
+.handover-events-table .is-num { text-align: right; font-variant-numeric: tabular-nums; }
+.handover-events-table .handover-outcome { white-space: normal; min-width: 12rem; }
+.handover-outcome.is-done { color: var(--idle); }
+.handover-outcome.is-failed { color: var(--decision); }
+.handover-outcome.is-compacted { color: var(--working); }
+
 /* The refusal a LAN browser opens onto. `--decision` is the panel's "this wants a human"
    colour and is exactly right: nothing here is broken, one thing is not yours to change
    from where you are standing. It sits above the controls it explains rather than beside

@@ -1009,6 +1009,7 @@ time, session name, role, repo, task, model and `contextPct`, never message text
 log carries the same as a `handover:` line. `compacted-first` is a known footer reading 25 or
 more points under the conversation's peak while armed and with no handover running — the
 same session id, since compaction keeps it and `/clear` does not.
+The **Events** button beside the checkbox opens that log as a table, one row per attempt, newest first (`GET /api/handover-events`, paired read-only by `server/handover-events.js`).
 
 ### Suggested prompts
 
