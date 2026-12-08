@@ -23,6 +23,11 @@ import { boxed } from '../web/handover-phase.js';
  * - **A missing `contextPct` is "don't know".** Never a number, never zero — a footer drawn
  *   without `ctx:` clears it (`rememberFooter`), and an unknown reading neither arms, disarms
  *   nor fires.
+ * - **Not before its first turn.** The footer is remembered per pane, not per conversation, so
+ *   after a `/clear` the new session id still wears the old one's percentage. A session id
+ *   neither arms nor fires until it has been seen `working` and then truly idle for
+ *   `IDLE_SETTLE_MS`, the footer read after that. It holds for every id the panel has not
+ *   watched — after a handover, a typed `/clear`, a fresh launch, a panel restart.
  * - **Once per conversation.** Keyed by pane, remembered by session id. A fire — whatever its
  *   outcome — spends the conversation; it re-arms only after the footer has read below
  *   `ARM_PCT` and crossed it again. A successful handover is a new session id anyway.
@@ -58,7 +63,7 @@ export const knownPct = (s) => (typeof s?.contextPct === 'number' && Number.isFi
 export const trulyIdle = (s) => settled(s) && !boxed(s) && !s.queueFrozen;
 
 /** A fresh per-conversation state. */
-export const freshState = (sessionId) => ({ sessionId, armedAt: null, armedPct: null, peakPct: null, spent: false, idleSince: null });
+export const freshState = (sessionId) => ({ sessionId, sawWorking: false, turnDone: false, armedAt: null, armedPct: null, peakPct: null, spent: false, idleSince: null });
 
 /**
  * Fold one beat for one eligible row into its state. Pure; never mutates `state`.
@@ -75,8 +80,12 @@ export function decide(state, session, { now, running = false, failed = false })
 
   next.idleSince = trulyIdle(session) ? next.idleSince ?? now : null;
 
+  if (session.status === 'working') next.sawWorking = true;
+  if (next.sawWorking && next.idleSince !== null && now - next.idleSince >= IDLE_SETTLE_MS) next.turnDone = true;
+
+  // Until then the reading may be the previous conversation's.
   const pct = knownPct(session);
-  if (pct === null) return { state: next, events, fire: false };
+  if (!next.turnDone || pct === null) return { state: next, events, fire: false };
 
   if (next.armedAt !== null) {
     if (pct < ARM_PCT) {
