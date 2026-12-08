@@ -7,7 +7,7 @@ import { resolveBaseBranch } from './base-branch.js';
 import { humanName } from './human-name.js';
 import { leadBrief } from './lead-brief.js';
 import { workerBrief, plannerBrief } from './worker-brief.js';
-import { teamDir, planPath, readTeam, teamDefaults } from './team.js';
+import { teamDir, planPath, handoverPath, readTeam, teamDefaults } from './team.js';
 import { sessionBrief } from './session-launch.js';
 import { resolveProjectMcp } from './project-mcp.js';
 import { NODE_BINARY } from './node-binary.js';
@@ -236,8 +236,8 @@ export async function briefsFor(repo, { port = PORT, taskId = '<task>', deps = {
       lead: lead.brief,
       // The lead's own answer: a build worker's dispatch resolves the same list against
       // the same repo, so it is the set the next worker would be handed too.
-      worker: workerBrief({ repo, taskId, decisionsFile, human, base, projectServers: lead.projectServers }),
-      planner: plannerBrief({ repo, taskId, planFile: planPath(repo, taskId), decisionsFile, human, base }),
+      worker: workerBrief({ repo, taskId, decisionsFile, handoverFile: handoverPath(repo, taskId), human, base, projectServers: lead.projectServers }),
+      planner: plannerBrief({ repo, taskId, planFile: planPath(repo, taskId), decisionsFile, handoverFile: handoverPath(repo, taskId), human, base }),
       standalone,
       decisions,
     },

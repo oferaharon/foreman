@@ -21,7 +21,7 @@ import { FALLBACK, humanPhrase } from './human-name.js';
  * must be escaped**. Sixteen bare ones once broke this module outright and no test
  * noticed. Anything that edits this prose should `import()` the file afterwards.
  */
-export function workerBrief({ repo, taskId, decisionsFile, human = FALLBACK, base = 'main', projectServers = [] }) {
+export function workerBrief({ repo, taskId, decisionsFile, handoverFile, human = FALLBACK, base = 'main', projectServers = [] }) {
   const decisionsSection = decisionsFile
     ? `## Before you start
 
@@ -133,11 +133,34 @@ lead restores it. Better still, seed your scratch config with this Mac's own ses
 prefix, and the launch rewrites the binding to the value it already holds — nothing
 actually changes, and the check afterwards is a one-line "unchanged".
 
-${workerProjectToolsSection(projectServers)}## The room
+${workerProjectToolsSection(projectServers)}${handoverSection(handoverFile)}## The room
 
 \`room_post\` writes to a team log the lead and ${human} read. Use it for the escalations
 above and for a brief status when you finish a significant chunk. You cannot read the
 room — anything you need to know arrives in your conversation.
+`;
+}
+
+/**
+ * What a worker or planner does when the Handover button — or the panel's automatic
+ * handover, before Claude Code would compact it — sends the prep, and after the `/clear`.
+ * Its task arrived as its first message and `/clear` wipes that; only this brief survives.
+ * The note goes in the team dir (`handoverPath`, allowed by the dispatch's settings), so it is
+ * never committed. Absent when no path is given, so a caller that has none emits nothing.
+ */
+export function handoverSection(handoverFile) {
+  if (!handoverFile) return '';
+  return `## When you are asked to prepare to clear the session
+
+Your task arrived as your first message, and \`/clear\` wipes it — only this brief
+survives. So when a message asks you to prepare to clear the session (the panel sends it,
+sometimes on its own before Claude Code would compact you), write your handover note to
+\`${handoverFile}\`, replacing any older one: the task as you were given it, in full or
+close to it; what is done and committed; what is left and what you were about to do; anything
+decided along the way. That file is outside the repo on purpose — never copy it into the
+worktree or commit it. When a fresh conversation opens with "welcome back", read that file
+first and carry on with the task from it.
+
 `;
 }
 
@@ -175,7 +198,7 @@ say so with \`room_post\` rather than resetting it under somebody else.
  * against it, who need paths and specifics. That is why the shape below asks for plain
  * language in the why and file-level precision in the scope.
  */
-export function plannerBrief({ repo, taskId, planFile, decisionsFile, human = FALLBACK, base = 'main' }) {
+export function plannerBrief({ repo, taskId, planFile, decisionsFile, handoverFile, human = FALLBACK, base = 'main' }) {
   const decisionsSection = decisionsFile
     ? `## Before you start
 
@@ -251,7 +274,7 @@ protect.
    what you are continuing with. Then keep researching everything that doesn't depend on
    it. An open question in the plan is also a fine answer — ${human} is going to read it.
 
-## Finishing
+${handoverSection(handoverFile)}## Finishing
 
 When the plan is written: call \`task_report\` with state "review" and a summary that is
 one short paragraph of what you are proposing plus the plan's path. The lead reads the

@@ -78,7 +78,7 @@ import {
   WORKER_EFFORTS,
   workerModelNames,
 } from './dispatch.js';
-import { ensureTeam, readTeam, setSlate, teamDir, teamKey, leadSettings, normalizeReviewPaths, plannerStance, plansDir, planPath, TEAMS_DIR } from './team.js';
+import { ensureTeam, readTeam, setSlate, teamDir, teamKey, leadSettings, normalizeReviewPaths, plannerStance, plansDir, planPath, handoversDir, handoverPath, pathRule, TEAMS_DIR } from './team.js';
 import { assembleLead, briefsFor, foremanEntry, mcpFilePath } from './briefs.js';
 import { workerProjectMcp, projectMcpCatalogue, normalizeProjectMcpServers } from './project-mcp.js';
 import { matchTrigger, findLead, MAX_TRIGGER_TEXT } from './trigger.js';
@@ -108,6 +108,7 @@ import {
   BOOT_READ_KEYS,
   resolveLaunchModel,
   resolveHibernateAfter,
+  resolveAutoHandover,
   HIBERNATE_RULE,
   readNicknames,
   NICKNAME_MAX,
@@ -153,6 +154,7 @@ import {
 import { Observer, isPeerPrompt, participant } from './observe.js';
 import { readTail } from './transcript.js';
 import { HandoverRunner } from './handover.js';
+import { AutoHandover, appendEvent, EVENTS_FILE_NAME } from './auto-handover.js';
 import { HibernateStore, HIBERNATE_CHOICES } from './hibernate.js';
 import { Hibernator } from './hibernate-loop.js';
 import { asleepItems, drawnPinnedNames, sleeperAnchors } from '../web/asleep.js';
@@ -793,8 +795,27 @@ const handovers = new HandoverRunner({
   readMessages: async (session) => (session.transcriptPath ? (await readTail(session.transcriptPath, 100)).messages : []),
   onChange: () => broadcastRoster(),
 });
+/*
+ * Automatic handover (`auto-handover.js`): the same runner, pressed by the panel for a lead or
+ * a worker at 80% on the footer, at a true idle only. After the runner's own beat, so a phase
+ * it just moved is what the trigger reads. On unless `config.json` says `autoHandover: false`,
+ * read every beat off the cache the settings write refreshes.
+ */
+let autoHandoverOn = resolveAutoHandover({ config: readConfigFile(CONFIG_FILE).config });
+const autoHandover = new AutoHandover({
+  runner: handovers,
+  enabled: () => autoHandoverOn,
+  composerEmpty: readComposerEmpty,
+  record: (event) => appendEvent(path.join(STATE_DIR, EVENTS_FILE_NAME), event),
+  log: (line) => console.log(line),
+  busy: () => relaunching || restoring,
+});
 registry.on('tick', (sessions) => {
-  handovers.tick(sessions).catch((err) => console.error('[handover]', err.message));
+  handovers
+    .tick(sessions)
+    .catch((err) => console.error('[handover]', err.message))
+    .then(() => autoHandover.tick(sessions))
+    .catch((err) => console.error('[handover] auto:', err.message));
 });
 
 /** Start a handover on this session's pane, or retry one that failed. `text` is the browser's
@@ -805,6 +826,7 @@ app.post('/api/sessions/:id/handover', async (req, res) => {
   if (!session.paneId) return res.status(409).json({ error: 'This session is read-only — it has no tmux pane.' });
   try {
     const handover = await handovers.start(session, req.body?.text);
+    autoHandover.manual(session);
     res.json({ ok: true, handover });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
@@ -2363,6 +2385,8 @@ app.post('/api/team/dispatch', async (req, res) => {
       allow: [
         ...(Array.isArray(req.body?.allow) ? req.body.allow : (team?.allow ?? [])),
         ...stance.allow,
+        // The handover note its brief names (`handoverSection`): the team dir, never the repo.
+        pathRule('Edit', handoversDir(repo)),
       ],
       deny: stance.deny,
       projectServers: project.names,
@@ -2376,11 +2400,12 @@ app.post('/api/team/dispatch', async (req, res) => {
     await fsp.writeFile(
       wBriefFile,
       kind === 'plan'
-        ? plannerBrief({ repo: wt.top, taskId: label, planFile, decisionsFile, human: humanName(repo), base: bareBase(wt.base) })
+        ? plannerBrief({ repo: wt.top, taskId: label, planFile, decisionsFile, handoverFile: handoverPath(repo, label), human: humanName(repo), base: bareBase(wt.base) })
         : workerBrief({
             repo: wt.top,
             taskId: label,
             decisionsFile,
+            handoverFile: handoverPath(repo, label),
             human: humanName(repo),
             base: bareBase(wt.base),
             projectServers: project.names,
@@ -5197,6 +5222,8 @@ app.get('/api/config', (req, res) => {
     hibernateAfter: config.hibernateAfter === undefined ? null : config.hibernateAfter,
     hibernateChoices: HIBERNATE_CHOICES,
     hibernateRule: HIBERNATE_RULE,
+    // Resolved, never `null`: absent reads as on (`resolveAutoHandover`), and the box draws it.
+    autoHandover: resolveAutoHandover({ config }),
     // Accounts the roster has seen signed in, plus any the file names a nickname for that
     // are not running now — so a nickname can be cleared for an account that has gone.
     accounts: accountsForSettings(readNicknames(config)),
@@ -5245,7 +5272,7 @@ app.patch('/api/config', (req, res) => {
   const check = validateConfigPatch(body, { normalizeOrigin });
   if (!check.ok) return res.status(check.status).json({ error: check.error });
   if (!Object.keys(check.patch).length) {
-    return res.status(400).json({ error: 'Nothing to change — send bindHost, allowedOrigins, launchModel, hibernateAfter or accountNicknames.' });
+    return res.status(400).json({ error: 'Nothing to change — send bindHost, allowedOrigins, launchModel, hibernateAfter, autoHandover or accountNicknames.' });
   }
 
   const written = writeConfigFile(CONFIG_FILE, check.patch);
@@ -5268,6 +5295,7 @@ app.patch('/api/config', (req, res) => {
   // running keeps the model it has.
   const restartRequired = written.changed.some((key) => BOOT_READ_KEYS.includes(key));
   // `hibernateAfter` is read at every pass; this makes the frame say it at once.
+  autoHandoverOn = resolveAutoHandover({ config: written.config });
   if (written.changed.includes('hibernateAfter')) {
     hibernateAfter = resolveHibernateAfter({ config: written.config });
     broadcastRoster();
@@ -5295,6 +5323,7 @@ app.patch('/api/config', (req, res) => {
       hibernateAfter: resolveHibernateAfter({ config: written.config }),
     },
     hibernateAfter: written.config.hibernateAfter === undefined ? null : written.config.hibernateAfter,
+    autoHandover: resolveAutoHandover({ config: written.config }),
     accounts: accountsForSettings(readNicknames(written.config)),
     changed: written.changed,
     restartRequired,

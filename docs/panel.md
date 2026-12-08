@@ -986,8 +986,29 @@ session is up types *welcome back*. Where the session keeps its handover is its 
 The button reads **preparing…**, **clearing…**, **resuming…**; a press mid-way cancels and
 takes back anything of its own still queued. A box, a cleared-elsewhere session or a
 15-minute wait stops it — **stopped**, the reason on hover — and nothing is cleared before
-the prep is answered. It runs in the server, so closing the tab does not strand it. Desktop
-only; the phone has no clear button.
+the prep is answered — and an API error is not an answer: a prep turn that ends on one
+(`isApiErrorMessage`, marked `apiError` by `normalize.js`) stops it with *Nothing was
+cleared*. It runs in the server, so closing the tab does not strand it. Desktop only; the
+phone has no clear button.
+
+**Automatic handover** (`server/auto-handover.js`, on by default, a checkbox in settings
+under Hibernation, `autoHandover: false` in `config.json` to turn it off) presses the same
+button for a **lead or a worker** — never a plain session — once its footer reads **80%**
+(the share of Claude Code's auto-compact window, which fires about 92%). It never
+interrupts: it waits for a true idle (turn over, no box or dialog, nothing queued, the
+terminal's input line empty) held for ten seconds, and if compaction comes first, that is
+logged and left alone. One fire per conversation; after a failure it re-arms only once the
+footer has read under 80% and crossed it again. A missing percentage is "don't know" and
+does nothing. A worker or planner's brief names its note file, `<teamDir>/handovers/<task>.md`
+(allowed by its settings, outside the repo, never committed), and tells it to read it on
+*welcome back*; a lead's brief already keeps its handover in `decisions.md`. Every step is one
+JSON line in **`<stateDir>/handover-events.jsonl`** — `armed`, `fired` (with seconds waited
+since armed), `cleared`, `resumed` (the footer after the fresh session's first turn),
+`failed` (with the reason), `compacted-first`, and `manual` for a button press — each with
+time, session name, role, repo, task, model and `contextPct`, never message text; the panel
+log carries the same as a `handover:` line. `compacted-first` is a known footer reading 25 or
+more points under the conversation's peak while armed and with no handover running — the
+same session id, since compaction keeps it and `/clear` does not.
 
 ### Suggested prompts
 
