@@ -193,7 +193,14 @@ const WEB_DIR = path.join(__dirname, '..', 'web');
 const status = new StatusEngine();
 const readState = new ReadState();
 const queue = new MessageQueue();
-const pins = new PinStore();
+const pins = new PinStore(undefined, { log: (line) => console.log(line) });
+
+/** Which client pressed, for the pin trail. */
+const uiFrom = (req) => {
+  const ua = req.get('user-agent') || '';
+  if (!ua.startsWith('Mozilla/')) return 'not a browser';
+  return /iPhone|iPad|Android|Mobile/.test(ua) ? 'phone' : 'desktop';
+};
 const rateLimits = new RateLimitStore();
 const groups = new GroupStore();
 const snapshot = new SnapshotStore();
@@ -872,8 +879,10 @@ app.post('/api/sessions/:id/pin', async (req, res) => {
   // An unpin takes the row out of the order, and a sleeper anchored to it would otherwise
   // drop to the bottom; re-anchored from the order as drawn, nothing else on screen moves.
   const before = pinned ? null : await drawnNames();
-  if (pins.set(session.paneId, pinned, { paneCreatedMs: await paneBirthday(session.paneId) })) {
-    if (before) reanchorSleepers(before.filter((n) => n !== session.tmuxSession));
+  const why = `UI ${pinned ? 'pin' : 'unpin'} (${uiFrom(req)}${req.body?.pinned === undefined ? ', toggle' : ''})`;
+  const paneCreatedMs = await paneBirthday(session.paneId);
+  if (pins.set(session.paneId, pinned, { paneCreatedMs, name: session.tmuxSession, why })) {
+    if (before) reanchorSleepers(before.filter((n) => n !== session.tmuxSession), why);
     registry.refresh().catch(() => {});
   }
   res.json({ ok: true, pinned });
@@ -900,11 +909,12 @@ app.post('/api/pins/order', async (req, res) => {
   if (result.refused) {
     return res.status(result.refused === 'malformed' ? 400 : 409).json({ error: result.error, ...pinState() });
   }
-  const moved = pins.reorder(result.panes);
+  const why = `UI drag (${uiFrom(req)})`;
+  const moved = pins.reorder(result.panes, { why });
   if (result.entries.some((e) => e.asleep)) {
     const nameOf = new Map(registry.list().map((s) => [s.paneId, s.tmuxSession]));
     for (const p of await listPanes().catch(() => [])) nameOf.set(p.paneId, p.tmuxSession);
-    reanchorSleepers(result.entries.map((e) => e.asleep ?? nameOf.get(e.pane) ?? null));
+    reanchorSleepers(result.entries.map((e) => e.asleep ?? nameOf.get(e.pane) ?? null), why);
   }
   if (moved.changed) registry.refresh().catch(() => {});
   res.json({ ok: true, ...pinState() });
@@ -938,11 +948,14 @@ async function drawnNames() {
  * first, with whatever is leaving it already taken out. Only a record whose anchor actually
  * changes is touched, so a drop among live rows alone writes nothing here.
  */
-function reanchorSleepers(names) {
+function reanchorSleepers(names, why) {
   const sleeping = new Set(pinnedSleeperNames());
   if (!sleeping.size) return;
   for (const [name, pinAfter] of sleeperAnchors(names, sleeping)) {
-    if ((hibernation.get(name)?.pinAfter ?? null) !== pinAfter) hibernation.update(name, { pinAfter });
+    if ((hibernation.get(name)?.pinAfter ?? null) !== pinAfter) {
+      hibernation.update(name, { pinAfter });
+      pins.note('reordered', null, name, `${why}; sleeper now ${pinAfter ? `under ${pinAfter}` : 'at the top'}`);
+    }
   }
 }
 
@@ -1363,7 +1376,7 @@ app.post('/api/launch/folder', async (req, res) => {
  * that name would leave the sleeper nothing to come back as. Only a wake passes an empty set,
  * since the name it is starting is the sleeper's own.
  */
-async function launchLead(folder, { terminal, resume = null, reserved = asleepNames(), configDir = null }) {
+async function launchLead(folder, { terminal, resume = null, reserved = asleepNames(), configDir = null, via = 'new lead' }) {
   // A lead without git is a lead whose every dispatch fails — workers branch from main.
   // Found by the maintainer's first real launch attempt (a folder not yet in git), so the
   // tick refuses up front with the fix in the message rather than letting the lead discover
@@ -1487,7 +1500,13 @@ async function launchLead(folder, { terminal, resume = null, reserved = asleepNa
 
   // Pinned from birth — the lead is the row you always want findable.
   if (created.paneId) {
-    pins.set(created.paneId, true, { paneCreatedMs: await paneBirthday(created.paneId) });
+    pins.set(created.paneId, true, {
+      paneCreatedMs: await paneBirthday(created.paneId),
+      name: created.name,
+      why: `lead launch (${via})`,
+    });
+  } else {
+    pins.note('not-pinned', null, created.name, `lead launch (${via}) came back with no pane id`);
   }
   // A tool that could not be given is said out loud — here, in the room, because the
   // launch dialog closes and the room does not, and because a restore or a relaunch has no
@@ -5483,7 +5502,7 @@ app.post('/api/snapshot/restore', async (req, res) => {
       // the one that was running before the reboot. It is also where the git check and the
       // one-lead-per-project refusal live, which is why neither is repeated here.
       startLead: async (folder, resume, configDir) =>
-        (await launchLead(folder, { terminal, resume, reserved, configDir })).created,
+        (await launchLead(folder, { terminal, resume, reserved, configDir, via: 'snapshot restore' })).created,
       onStep: (done, entry) => {
         // Pins: the lead is pinned from birth by `launchLead`, whatever the snapshot
         // says, so only the ordinary rows need replaying here.
@@ -5499,11 +5518,8 @@ app.post('/api/snapshot/restore', async (req, res) => {
   }
 
   // Pins are pane-keyed and carry the tmux birthday, so they need the panes that exist now.
-  if (toPin.length) {
-    const created = new Map((await listPanes().catch(() => [])).map((p) => [p.paneId, p.createdMs]));
-    for (const paneId of toPin) pins.set(paneId, true, { paneCreatedMs: created.get(paneId) ?? null });
-  }
-  await carryPins(pinOrder, startedAs);
+  if (toPin.length) await repin(toPin, 'snapshot restore');
+  await carryPins(pinOrder, startedAs, 'snapshot restore');
 
   await registry.refresh().catch(() => {});
   broadcastRoster();
@@ -5538,14 +5554,23 @@ async function pinnedNames() {
  * @param {Array<string|null>} wanted the group's names, top first, from before the run
  * @param {Map<string, string|null>} startedAs pane id -> the entry's saved session name
  */
-async function carryPins(wanted, startedAs) {
+async function carryPins(wanted, startedAs, via) {
   if (!startedAs.size) return;
   const nameOf = new Map((await listPanes().catch(() => [])).map((p) => [p.paneId, p.tmuxSession]));
   const current = pins.order().map((paneId) => ({
     paneId,
     name: startedAs.has(paneId) ? startedAs.get(paneId) : (nameOf.get(paneId) ?? null),
   }));
-  pins.reorder(carryPinOrder(wanted, current, new Set(startedAs.keys())));
+  pins.reorder(carryPinOrder(wanted, current, new Set(startedAs.keys())), { why: `${via}: carried the order over by name` });
+}
+
+/** Pin again the ordinary rows a restore, relaunch, move or wake just started. */
+async function repin(paneIds, via) {
+  const panes = new Map((await listPanes().catch(() => [])).map((p) => [p.paneId, p]));
+  for (const paneId of paneIds) {
+    const pane = panes.get(paneId);
+    pins.set(paneId, true, { paneCreatedMs: pane?.createdMs ?? null, name: pane?.tmuxSession, why: `${via}: re-pin` });
+  }
 }
 
 /**
@@ -5559,10 +5584,10 @@ async function carryPins(wanted, startedAs) {
  * them; a wake passes an empty set, because the entry it starts *is* the sleeper.
  *
  * @param {Array<object>} entries
- * @param {{terminal: boolean, pinOrder: Array<string|null>, reserved: Set<string>,
+ * @param {{terminal: boolean, pinOrder: Array<string|null>, reserved: Set<string>, via: string,
  *          onStep?: (done: object, entry: object) => void}} opts
  */
-async function startEntries(entries, { terminal, pinOrder, reserved, onStep = () => {} }) {
+async function startEntries(entries, { terminal, pinOrder, reserved, via, onStep = () => {} }) {
   const toPin = [];
   const startedAs = new Map(); // pane started here -> the name its entry carried
   const results = await restoreSessions(entries, {
@@ -5574,7 +5599,7 @@ async function startEntries(entries, { terminal, pinOrder, reserved, onStep = ()
     startSession: async (opts) =>
       createSession({ ...opts, terminal, reserved, extraArgs: await standaloneArgs(), knownDirs: registry.configDirs.list() }),
     startLead: async (folder, resume, configDir) =>
-      (await launchLead(folder, { terminal, resume, reserved, configDir })).created,
+      (await launchLead(folder, { terminal, resume, reserved, configDir, via })).created,
     onStep: (done, entry) => {
       if (done.state === 'started' && done.paneId && entry.pinned && !done.lead) toPin.push(done.paneId);
       if (done.state === 'started' && done.paneId) startedAs.set(done.paneId, entry.tmuxSession || null);
@@ -5584,11 +5609,8 @@ async function startEntries(entries, { terminal, pinOrder, reserved, onStep = ()
 
   // Pins are pane-keyed and carry the tmux birthday, so they need the panes that exist now.
   // The lead is pinned from birth by `launchLead`, so only the ordinary rows are replayed.
-  if (toPin.length) {
-    const created = new Map((await listPanes().catch(() => [])).map((p) => [p.paneId, p.createdMs]));
-    for (const paneId of toPin) pins.set(paneId, true, { paneCreatedMs: created.get(paneId) ?? null });
-  }
-  await carryPins(pinOrder, startedAs);
+  if (toPin.length) await repin(toPin, via);
+  await carryPins(pinOrder, startedAs, via);
   return results;
 }
 
@@ -5629,7 +5651,7 @@ async function startEntries(entries, { terminal, pinOrder, reserved, onStep = ()
  * @param {{terminal: boolean, emit?: (step: object) => void}} opts
  * @returns {Promise<Array<object>>} one result per entry, `reason` set on a row left alone
  */
-async function relaunchBench(entries, { terminal, emit = () => {} }) {
+async function relaunchBench(entries, { terminal, via, emit = () => {} }) {
   const skipped = new Map(); // tmux session name -> why it was left alone
   // The pinned group by name, read before anything exits: the panes holding these pins are
   // about to go, and with them the only thing the store knows them by.
@@ -5689,6 +5711,7 @@ async function relaunchBench(entries, { terminal, emit = () => {} }) {
     terminal,
     pinOrder,
     reserved: asleepNames(),
+    via,
     onStep: (done) => emit({ ...done, phase: 'start', reason: skipped.get(done.name) ?? done.reason ?? null }),
   });
 
@@ -5774,6 +5797,7 @@ app.post('/api/relaunch', async (req, res) => {
 
     results = await relaunchBench(entries, {
       terminal,
+      via: 'relaunch all',
       emit: (step) => {
         for (const ws of wss.clients) send(ws, 'relaunch', step);
       },
@@ -5872,7 +5896,7 @@ app.post('/api/sessions/:id/relaunch', async (req, res) => {
     if (plan.error) return res.status(plan.status).json({ error: plan.error, why: plan.why });
 
     terminal = typeof req.body?.terminal === 'boolean' ? req.body.terminal : Boolean(session.attached);
-    [result] = await relaunchBench([plan.entry], { terminal });
+    [result] = await relaunchBench([plan.entry], { terminal, via: 'restart one' });
   } catch (err) {
     // Every step inside `relaunchBench` already catches its own failures, so this is a
     // safety net, and it does not know how far the restart got — so it does not guess.
@@ -6010,7 +6034,7 @@ app.post('/api/sessions/:id/move', async (req, res) => {
                   readPaneState,
                   liveSessionNames,
                 }),
-              startEntries,
+              startEntries: (entries, opts) => startEntries(entries, { ...opts, via: 'move to another account' }),
               reserved: asleepNames,
               post: ({ text, lead, folder }) => {
                 console.log(`move: ${text}`);
@@ -6182,7 +6206,7 @@ async function wakeSleeper(name) {
     // below the live row nearest above where it is drawn now, which is exactly that place.
     const pinOrder = await drawnNames();
     // A Terminal window only if one was attached when it slept — restart-one's rule.
-    [result] = await startEntries([entry], { terminal: Boolean(record.attached), pinOrder, reserved: new Set() });
+    [result] = await startEntries([entry], { terminal: Boolean(record.attached), pinOrder, reserved: new Set(), via: 'wake' });
   } catch (err) {
     result = { state: 'failed', error: err.message };
   }
@@ -6193,6 +6217,15 @@ async function wakeSleeper(name) {
   }
 
   hibernator.woke(result.name);
+  if (record.pinned) {
+    const rank = result.paneId ? pins.rank(result.paneId) : null;
+    pins.note(
+      'woke',
+      result.paneId,
+      result.name,
+      rank == null ? 'wake: it slept pinned and was NOT re-pinned' : `wake: re-pinned at position ${rank + 1}`,
+    );
+  }
   const paneCreatedMs = result.paneId
     ? ((await listPanes().catch(() => [])).find((p) => p.paneId === result.paneId)?.createdMs ?? null)
     : null;
@@ -6312,7 +6345,11 @@ app.delete('/api/asleep/:name', async (req, res) => {
   const before = hibernation.get(req.params.name)?.pinned ? await drawnNames() : null;
   const gone = hibernation.forget(req.params.name);
   if (!gone?.record) return res.status(404).json({ error: 'That session is not asleep.' });
-  if (before) reanchorSleepers(before.filter((n) => n !== req.params.name));
+  if (before) {
+    const why = `UI forgot a pinned sleeper (${uiFrom(req)})`;
+    pins.note('unpinned', null, req.params.name, why);
+    reanchorSleepers(before.filter((n) => n !== req.params.name), why);
+  }
   res.json({ ok: true, name: req.params.name, dropped: gone.dropped, transcriptPath: gone.record.transcriptPath ?? null });
 });
 
@@ -6344,9 +6381,12 @@ app.post('/api/asleep/:name/pin', async (req, res) => {
     if (pinned) {
       const bottom = drawn.filter(Boolean).at(-1) ?? null;
       hibernation.update(name, { pinned: true, pinAfter: bottom });
+      pins.note('pinned', null, name, `UI pin of a sleeper (${uiFrom(req)})`);
     } else {
+      const why = `UI unpin of a sleeper (${uiFrom(req)})`;
       hibernation.update(name, { pinned: false, pinAfter: null });
-      reanchorSleepers(drawn.filter((n) => n !== name));
+      pins.note('unpinned', null, name, why);
+      reanchorSleepers(drawn.filter((n) => n !== name), why);
     }
   }
   res.json({ ok: true, name, pinned });

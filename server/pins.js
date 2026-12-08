@@ -28,11 +28,26 @@ const FILE = path.join(STATE_DIR, 'pins.json');
  * every pin and loses only the arrangement (`#load` copies named fields, so `order` is
  * dropped on that build's first flush): back up `pins.json` before rolling back past it.
  */
+/**
+ * One line of the pin trail. Every change to who is pinned, or in what order, is written to
+ * the panel's own log under the fixed prefix `pin:` — `grep 'pin:' foreman.log`. A sleeper has
+ * no pane, so its pane id is `-`.
+ */
+export function pinLine(action, paneId, name, why, now = Date.now()) {
+  return `pin: ${new Date(now).toISOString()} ${action} ${paneId || '-'} ${name || '(name unknown)'} — ${why}`;
+}
+
 export class PinStore {
-  /** @param {string} [file] override the store location (tests) */
-  constructor(file = FILE) {
+  /**
+   * @param {string} [file] override the store location (tests)
+   * @param {{log?: (line: string) => void}} [opts] where the pin trail goes; silent without one
+   */
+  constructor(file = FILE, { log = () => {} } = {}) {
     this.file = file;
-    this.pins = new Map(); // paneId -> { at, paneCreatedMs }, in the pinned group's order
+    this.log = log;
+    // paneId -> { at, paneCreatedMs, name }, in the pinned group's order. `name` is the tmux
+    // session, kept only so the trail can still name a pane that is gone.
+    this.pins = new Map();
     this.dirty = false;
     this.#load();
 
@@ -40,21 +55,31 @@ export class PinStore {
     this.timer.unref?.();
   }
 
+  /** Write one line of the trail. */
+  note(action, paneId, name, why) {
+    this.log(pinLine(action, paneId, name, why));
+  }
+
   #load() {
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       const kept = [];
       for (const [paneId, v] of Object.entries(raw)) {
-        if (!v || typeof v.at !== 'number') continue;
-        kept.push({ paneId, at: v.at, paneCreatedMs: v.paneCreatedMs ?? null, order: v.order });
+        if (!v || typeof v.at !== 'number') {
+          this.note('dropped', paneId, v?.name, 'load: skipped an entry in pins.json with no numeric `at`');
+          continue;
+        }
+        const name = typeof v.name === 'string' ? v.name : null;
+        kept.push({ paneId, at: v.at, paneCreatedMs: v.paneCreatedMs ?? null, name, order: v.order });
       }
       // By the stored position; a file written before there was one sorts by pin time,
       // which is the order the rail used to draw it in. `NaN || …` falls through to `at`.
       const pos = (v) => (Number.isFinite(v.order) ? v.order : Infinity);
       kept.sort((a, b) => pos(a) - pos(b) || a.at - b.at);
-      for (const v of kept) this.pins.set(v.paneId, { at: v.at, paneCreatedMs: v.paneCreatedMs });
-    } catch {
+      for (const v of kept) this.pins.set(v.paneId, { at: v.at, paneCreatedMs: v.paneCreatedMs, name: v.name });
+    } catch (err) {
       /* first run, or hand-edited into nonsense — start clean */
+      if (err.code !== 'ENOENT') this.note('dropped', null, 'every pin', `load: pins.json could not be read (${err.message})`);
     }
   }
 
@@ -99,25 +124,30 @@ export class PinStore {
    * a client working from a roster a beat old can neither pin nor unpin by accident.
    *
    * @param {unknown} paneIds the whole pinned group, top first
+   * @param {{why?: string}} [ctx] who asked, for the trail
    * @returns {{changed: boolean} | {refused: 'malformed'|'stale', error: string}}
    */
-  reorder(paneIds) {
+  reorder(paneIds, { why = 'unspecified' } = {}) {
     const problem = pinOrderProblem(this.order(), paneIds);
     if (problem) return problem;
     const now = this.order();
     if (paneIds.every((id, i) => id === now[i])) return { changed: false };
     this.pins = new Map(paneIds.map((id) => [id, this.pins.get(id)]));
     this.dirty = true;
+    // One line for the whole move: every pin, top first.
+    const rest = paneIds.slice(1).map((id) => `, ${id} ${this.pins.get(id).name || '(name unknown)'}`);
+    this.note('reordered', paneIds[0], `${this.pins.get(paneIds[0]).name || '(name unknown)'}${rest.join('')}`, why);
     return { changed: true };
   }
 
   /**
    * @param {string} paneId
    * @param {boolean} pinned
-   * @param {{paneCreatedMs?: number|null, now?: number}} [ctx]
+   * @param {{paneCreatedMs?: number|null, now?: number, name?: string|null, why?: string}} [ctx]
+   *   `name` and `why` are for the trail
    * @returns {boolean} whether it changed anything
    */
-  set(paneId, pinned, { paneCreatedMs = null, now = Date.now() } = {}) {
+  set(paneId, pinned, { paneCreatedMs = null, now = Date.now(), name = null, why = 'unspecified' } = {}) {
     if (!paneId) return false;
     if (pinned) {
       // Already pinned: don't reshuffle the order — unless the pin on file is for an earlier
@@ -135,9 +165,16 @@ export class PinStore {
       const stale = had && paneCreatedMs && had.paneCreatedMs && had.paneCreatedMs !== paneCreatedMs;
       if (had && !stale) return false;
       this.pins.delete(paneId);
-      this.pins.set(paneId, { at: now, paneCreatedMs });
-    } else if (!this.pins.delete(paneId)) {
-      return false;
+      this.pins.set(paneId, { at: now, paneCreatedMs, name });
+      if (stale) {
+        this.note('replaced-stale', paneId, name, `${why}; the pin on file was ${had.name || '(name unknown)'}, born ${had.paneCreatedMs}, this pane born ${paneCreatedMs}`);
+      } else {
+        this.note('pinned', paneId, name, why);
+      }
+    } else {
+      const had = this.pins.get(paneId);
+      if (!this.pins.delete(paneId)) return false;
+      this.note('unpinned', paneId, name || had.name, why);
     }
     this.dirty = true;
     return true;
@@ -146,9 +183,13 @@ export class PinStore {
   /**
    * Forget panes that are gone, and panes that are only nominally the same.
    *
-   * @param {Map<string, number|null>} livePanes paneId -> tmux session creation time
+   * @param {Map<string, number|null>} livePanes paneId -> tmux session creation time, for
+   *   every pane that exists, whatever it is running
+   * @param {{panes?: Array<{paneId: string, tmuxSession?: string}>, readAt?: number|null}} [ctx]
+   *   for the trail only, and nothing here decides on it: names, and when tmux was asked
    */
-  prune(livePanes) {
+  prune(livePanes, { panes = [], readAt = null } = {}) {
+    const seen = new Map(panes.map((p) => [p.paneId, p]));
     let changed = false;
     for (const [paneId, pin] of this.pins) {
       const created = livePanes.get(paneId);
@@ -156,8 +197,13 @@ export class PinStore {
       // A pane id that came back with a different birthday belongs to a different tmux
       // server, and so to a different session.
       const replaced = !gone && pin.paneCreatedMs && created && pin.paneCreatedMs !== created;
+      const now = seen.get(paneId);
       if (gone || replaced) {
         this.pins.delete(paneId);
+        changed = true;
+        this.note('dropped', paneId, pin.name || now?.tmuxSession, dropReason(pin, { replaced, created, now, readAt }));
+      } else if (now?.tmuxSession && now.tmuxSession !== pin.name) {
+        pin.name = now.tmuxSession; // remembered while it can still be read
         changed = true;
       }
     }
@@ -168,6 +214,17 @@ export class PinStore {
     clearInterval(this.timer);
     this.#flush();
   }
+}
+
+/** What `prune` saw when it dropped a pin, in words. */
+function dropReason(pin, { replaced, created, now, readAt }) {
+  const age = `pinned ${Math.round((Date.now() - pin.at) / 1000)}s ago`;
+  if (replaced) {
+    return `prune: birthday mismatch (pin born ${pin.paneCreatedMs}, pane now born ${created}${now?.tmuxSession ? ` as ${now.tmuxSession}` : ''}); ${age}`;
+  }
+  // A pin made after the poll asked tmux is being judged against a list that could not hold it.
+  const late = readAt != null && pin.at >= readAt ? '; pinned AFTER this poll read tmux' : '';
+  return `prune: gone (pane not in tmux); ${age}${late}`;
 }
 
 /**

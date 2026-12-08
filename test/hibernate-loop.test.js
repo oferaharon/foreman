@@ -214,6 +214,9 @@ test('an eligible idle session sleeps — the record on disk before the /exit, a
   assert.equal(rec.pinned, true);
   assert.equal(rec.pinAfter, `${P}beta-main`, 'the nearest named pin above it');
   assert.equal(b.slept.length, 1);
+  const pinLines = b.lines.filter((l) => l.startsWith('pin: '));
+  assert.equal(pinLines.length, 1);
+  assert.match(pinLines[0], new RegExp(` slept ${r.paneId} ${r.tmuxSession} — hibernation: .*pinAfter=${P}beta-main`));
   b.store.stop();
 });
 
