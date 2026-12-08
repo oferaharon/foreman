@@ -10,11 +10,12 @@
  *   resuming  → the pane shows a new session id; `WELCOME_BACK` was typed.
  *
  * Where the session keeps its own handover is its business — the panel reads no file.
- * Never `/clear` before the prep is answered; a box (permission, question, plan, dialog) or a
- * timeout stops it plainly; a press while it runs cancels.
+ * Never `/clear` before the prep is answered, and an API error is not an answer; a box
+ * (permission, question, plan, dialog), an error turn or a timeout stops it plainly; a press
+ * while it runs cancels.
  */
 
-import { isPaneOnlyId, stepClear, settled } from './clear-phase.js';
+import { endedInError, isPaneOnlyId, stepClear, settled } from './clear-phase.js';
 
 /** The button's words, lower case — `.ghost-btn` uppercases them. `.handover-btn::before`
  *  reads the widest from `data-widest`, so it is spelled only here. */
@@ -97,6 +98,13 @@ export function stepHandover(rec, session, { messages = [], queuedIds = [], now 
     // Clear's own witnesses — a reply to the prep, or seen working — and Clear's own `settled`.
     const seen = stepClear(next, session, messages);
     if (seen) next = { ...next, sessionId: seen.sessionId, sawBusy: seen.sawBusy, replied: seen.replied };
+    // The turn the prep started ended on an API error (overloaded, 5xx, a cap): no note was
+    // written, so `/clear` now would throw the conversation away. Neither witness may clear
+    // past it — an error turn sets `sawBusy` too, because the session worked while it retried.
+    const error = endedInError(messages, next.text, next.sentAt);
+    if (error) {
+      return { rec: failHandover(next, `The answer was an API error (${error}). Nothing was cleared.`, now), act: null };
+    }
     if ((next.replied || next.sawBusy) && settled(session)) return { rec: next, act: { type: 'clear' } };
     if (now - next.deliveredAt > PREP_TIMEOUT_MS) {
       return { rec: failHandover(next, 'Timed out waiting for the answer. Nothing was cleared.', now), act: null };

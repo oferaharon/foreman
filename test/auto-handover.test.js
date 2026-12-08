@@ -1,0 +1,263 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  ARM_PCT,
+  AutoHandover,
+  decide,
+  eligible,
+  eventLine,
+  IDLE_SETTLE_MS,
+  knownPct,
+  trulyIdle,
+} from '../server/auto-handover.js';
+import { DEFAULT_AUTO_HANDOVER, resolveAutoHandover, validateConfigPatch, WRITABLE_KEYS } from '../server/settings-file.js';
+import { handoverPath, handoversDir } from '../server/team.js';
+import { workerBrief, plannerBrief } from '../server/worker-brief.js';
+
+const T0 = Date.parse('2026-12-08T10:00:00Z');
+const row = (over = {}) => ({
+  id: 'sess-a',
+  paneId: '%7',
+  tmuxSession: 'alpha-lead',
+  cwd: '/Users/dev/Foreman/foreman-sandbox/alpha',
+  interactive: true,
+  status: 'idle',
+  prompt: null,
+  question: null,
+  plan: null,
+  dialog: null,
+  queued: [],
+  queueFrozen: false,
+  model: 'claude-opus-5-5',
+  contextPct: 50,
+  team: { role: 'lead' },
+  ...over,
+});
+
+/** Walk `decide` over a list of rows a beat apart; returns every beat's answer. */
+function walk(rows, { start = T0, step = 2000, state = null, running = false } = {}) {
+  const out = [];
+  let st = state;
+  rows.forEach((r, i) => {
+    const res = decide(st, r, { now: start + i * step, running });
+    st = res.state;
+    out.push(res);
+  });
+  return out;
+}
+
+test('only leads and workers on a live pane are eligible; plain sessions never are', () => {
+  assert.equal(eligible(row()), true);
+  assert.equal(eligible(row({ team: { role: 'worker', repo: '/x/alpha', task: 't' } })), true);
+  assert.equal(eligible(row({ team: null })), false);
+  assert.equal(eligible(row({ interactive: false })), false);
+  assert.equal(eligible(row({ paneId: null })), false);
+});
+
+test('a missing contextPct is "don\'t know", never a number', () => {
+  for (const v of [null, undefined, NaN, '85', Infinity]) assert.equal(knownPct(row({ contextPct: v })), null);
+  // Unknown neither arms nor fires, and does not disarm an armed conversation.
+  const [, b] = walk([row({ contextPct: 85 }), row({ contextPct: null })]);
+  assert.notEqual(b.state.armedAt, null);
+  assert.deepEqual(b.events, []);
+  const [x] = walk([row({ contextPct: null })]);
+  assert.equal(x.state.armedAt, null);
+});
+
+test('arms at 80% once, and fires only after a true idle has held', () => {
+  const beats = walk([row({ contextPct: 79, status: 'working' }), row({ contextPct: ARM_PCT, status: 'working' }), row({ contextPct: 82, status: 'working' })]);
+  assert.deepEqual(beats.map((b) => b.events.map((e) => e.event)), [[], ['armed'], []]);
+  assert.ok(beats.every((b) => !b.fire), 'never while working');
+  // Idle starts: not yet settled long enough.
+  const st = beats[2].state;
+  const first = decide(st, row({ contextPct: 82 }), { now: T0 + 10_000 });
+  assert.equal(first.fire, false);
+  const later = decide(first.state, row({ contextPct: 82 }), { now: T0 + 10_000 + IDLE_SETTLE_MS });
+  assert.equal(later.fire, true);
+});
+
+test('never fires on a box, a dialog, a queue, a frozen queue, or a running handover', () => {
+  const armedIdle = (over) => {
+    const a = decide(null, row({ contextPct: 85, ...over }), { now: T0 });
+    return decide(a.state, row({ contextPct: 85, ...over }), { now: T0 + IDLE_SETTLE_MS + 1 });
+  };
+  assert.equal(armedIdle({}).fire, true);
+  for (const over of [
+    { prompt: { q: 1 } },
+    { question: { q: 1 } },
+    { plan: { q: 1 } },
+    { dialog: 'model' },
+    { queued: [{ id: 'q1' }] },
+    { queueFrozen: true },
+    { status: 'needs-decision' },
+  ]) {
+    assert.equal(trulyIdle(row(over)), false, JSON.stringify(over));
+    assert.equal(armedIdle(over).fire, false, JSON.stringify(over));
+  }
+  const a = decide(null, row({ contextPct: 85 }), { now: T0 });
+  assert.equal(decide(a.state, row({ contextPct: 85 }), { now: T0 + IDLE_SETTLE_MS + 1, running: true }).fire, false);
+});
+
+test('a spent conversation does not re-fire until the footer drops under 80 and crosses again', () => {
+  const a = decide(null, row({ contextPct: 85 }), { now: T0 });
+  const spent = { ...a.state, spent: true };
+  const still = decide(spent, row({ contextPct: 88 }), { now: T0 + 60_000 });
+  assert.equal(still.fire, false);
+  assert.deepEqual(still.events, []);
+  const dipped = decide(still.state, row({ contextPct: 78 }), { now: T0 + 62_000 });
+  assert.equal(dipped.state.spent, false);
+  assert.equal(dipped.state.armedAt, null);
+  const again = decide(dipped.state, row({ contextPct: 81 }), { now: T0 + 64_000 });
+  assert.deepEqual(again.events.map((e) => e.event), ['armed']);
+});
+
+test('a sharp drop while armed and nothing of ours running is compacted-first; a new id starts fresh', () => {
+  const beats = walk([row({ contextPct: 85, status: 'working' }), row({ contextPct: 91, status: 'working' }), row({ contextPct: 6, status: 'working' })]);
+  const e = beats[2].events[0];
+  assert.equal(e.event, 'compacted-first');
+  assert.equal(e.pct, 6);
+  assert.equal(e.peakPct, 91);
+  assert.equal(beats[2].state.armedAt, null);
+  // The same drop while our handover runs is ours, not a compaction.
+  const ours = walk([row({ contextPct: 85 }), row({ contextPct: 6 })], { running: true });
+  assert.deepEqual(ours[1].events, []);
+  // A /clear is a new conversation id: a fresh state, nothing carried.
+  const n = decide(beats[1].state, row({ id: 'sess-b', contextPct: 4 }), { now: T0 + 9000 });
+  assert.equal(n.state.sessionId, 'sess-b');
+  assert.deepEqual(n.events, []);
+});
+
+/* ---------------------------------------------------------------- the I/O ---- */
+
+function bench({ on = true, composer = true, startThrows = null } = {}) {
+  const recs = new Map();
+  const started = [];
+  const events = [];
+  const lines = [];
+  let clock = T0;
+  const runner = {
+    get: (paneId) => recs.get(paneId) || null,
+    start: async (s) => {
+      if (startThrows) throw new Error(startThrows);
+      started.push(s.paneId);
+      recs.set(s.paneId, { phase: 'asking' });
+      return { phase: 'asking' };
+    },
+  };
+  const auto = new AutoHandover({
+    runner,
+    enabled: () => on,
+    composerEmpty: async () => composer,
+    record: (e) => events.push(e),
+    log: (l) => lines.push(l),
+    now: () => clock,
+  });
+  return { auto, recs, started, events, lines, advance: (ms) => (clock += ms) };
+}
+
+test('the trigger presses the runner once, logs armed → fired → cleared → resumed, and no message text', async () => {
+  const b = bench();
+  const worker = (over) => row({ paneId: '%9', tmuxSession: 'alpha-w1', team: { role: 'worker', repo: '/x/alpha', task: 'task-1' }, ...over });
+  await b.auto.tick([worker({ contextPct: 84 })]);
+  b.advance(IDLE_SETTLE_MS + 1);
+  await b.auto.tick([worker({ contextPct: 84 })]);
+  assert.deepEqual(b.started, ['%9']);
+  b.advance(2000);
+  await b.auto.tick([worker({ contextPct: 84 })]);
+  assert.deepEqual(b.started, ['%9'], 'once');
+  // Answered, cleared: the runner moves to resuming on the new id.
+  b.recs.set('%9', { phase: 'resuming' });
+  b.advance(30_000);
+  await b.auto.tick([worker({ id: 'sess-new', contextPct: null })]);
+  b.recs.delete('%9');
+  b.advance(2000);
+  await b.auto.tick([worker({ id: 'sess-new', contextPct: 3, status: 'working' })]);
+  b.advance(20_000);
+  await b.auto.tick([worker({ id: 'sess-new', contextPct: 7 })]);
+  assert.deepEqual(b.events.map((e) => e.event), ['armed', 'fired', 'cleared', 'resumed']);
+  const fired = b.events[1];
+  assert.equal(fired.contextPct, 84);
+  assert.equal(fired.waitedSeconds, Math.round((IDLE_SETTLE_MS + 1) / 1000));
+  assert.equal(fired.role, 'worker');
+  assert.equal(fired.repo, 'alpha');
+  assert.equal(fired.task, 'task-1');
+  assert.equal(fired.model, 'claude-opus-5-5');
+  assert.equal(b.events[3].contextPct, 7);
+  for (const e of b.events) assert.ok(!('text' in e) && !('message' in e));
+  assert.match(b.lines[1], /^handover: \S+ fired alpha-w1 worker ctx=84%/);
+});
+
+test('switched off it observes and fires nothing; a plain session is never touched', async () => {
+  const b = bench({ on: false });
+  await b.auto.tick([row({ contextPct: 90 }), row({ paneId: '%3', team: null, contextPct: 95 })]);
+  b.advance(IDLE_SETTLE_MS + 1);
+  await b.auto.tick([row({ contextPct: 90 }), row({ paneId: '%3', team: null, contextPct: 95 })]);
+  assert.deepEqual(b.started, []);
+  assert.deepEqual(b.events.map((e) => [e.event, e.off]), [['armed', true]]);
+});
+
+test('a half-typed terminal line or an unreadable one waits; a failed start is logged and spends the conversation', async () => {
+  const typed = bench({ composer: false });
+  await typed.auto.tick([row({ contextPct: 90 })]);
+  typed.advance(IDLE_SETTLE_MS + 1);
+  await typed.auto.tick([row({ contextPct: 90 })]);
+  assert.deepEqual(typed.started, []);
+
+  const refused = bench({ startThrows: 'A handover is already running here.' });
+  await refused.auto.tick([row({ contextPct: 90 })]);
+  refused.advance(IDLE_SETTLE_MS + 1);
+  await refused.auto.tick([row({ contextPct: 90 })]);
+  refused.advance(IDLE_SETTLE_MS + 1);
+  await refused.auto.tick([row({ contextPct: 90 })]);
+  assert.deepEqual(refused.events.map((e) => e.event), ['armed', 'failed']);
+  assert.match(refused.events[1].reason, /already running/);
+});
+
+test('a runner failure is logged with its reason; a manual press is logged and followed', async () => {
+  const b = bench();
+  await b.auto.tick([row({ contextPct: 86 })]);
+  b.advance(IDLE_SETTLE_MS + 1);
+  await b.auto.tick([row({ contextPct: 86 })]);
+  b.recs.set('%7', { phase: 'failed', error: 'The answer was an API error (overloaded). Nothing was cleared.' });
+  b.advance(2000);
+  await b.auto.tick([row({ contextPct: 86 })]);
+  assert.deepEqual(b.events.map((e) => e.event), ['armed', 'fired', 'failed']);
+  assert.match(b.events[2].reason, /Nothing was cleared/);
+
+  const m = bench();
+  m.auto.manual(row({ contextPct: 40 }));
+  m.recs.set('%7', { phase: 'failed', error: 'Timed out waiting for the answer. Nothing was cleared.' });
+  await m.auto.tick([row({ contextPct: 40 })]);
+  assert.deepEqual(m.events.map((e) => [e.event, e.trigger]), [['manual', undefined], ['failed', 'manual']]);
+});
+
+test('eventLine is one short line, the pin: lines\' shape', () => {
+  const line = eventLine({ ts: '2026-12-08T10:00:00.000Z', event: 'armed', session: 'alpha-lead', role: 'lead', contextPct: null });
+  assert.equal(line, 'handover: 2026-12-08T10:00:00.000Z armed alpha-lead lead ctx=?');
+});
+
+test('the setting is on unless the file says false, and only a boolean is written', () => {
+  assert.equal(DEFAULT_AUTO_HANDOVER, true);
+  assert.equal(resolveAutoHandover({ config: {} }), true);
+  assert.equal(resolveAutoHandover({ config: { autoHandover: 'false' } }), true);
+  assert.equal(resolveAutoHandover({ config: { autoHandover: false } }), false);
+  assert.ok(WRITABLE_KEYS.includes('autoHandover'));
+  assert.deepEqual(validateConfigPatch({ autoHandover: false }, { normalizeOrigin: (o) => o }), { ok: true, patch: { autoHandover: false } });
+  assert.equal(validateConfigPatch({ autoHandover: 'off' }, { normalizeOrigin: (o) => o }).ok, false);
+});
+
+test('a worker and a planner are told where their handover note goes — the team dir, not the repo', () => {
+  const repo = '/Users/dev/Foreman/foreman-sandbox/alpha';
+  const file = handoverPath(repo, 'task-1');
+  assert.ok(file.startsWith(handoversDir(repo)));
+  assert.ok(!file.startsWith(repo), 'never inside the repo');
+  for (const brief of [
+    workerBrief({ repo, taskId: 'task-1', handoverFile: file }),
+    plannerBrief({ repo, taskId: 'task-1', planFile: '/s/plans/task-1.md', handoverFile: file }),
+  ]) {
+    assert.ok(brief.includes(file));
+    assert.match(brief, /welcome back/);
+    assert.match(brief, /never copy it into the\s+worktree or commit it/);
+  }
+  assert.ok(!workerBrief({ repo, taskId: 'task-1' }).includes('prepare to clear'), 'no path, no section');
+});

@@ -150,3 +150,50 @@ test('the composer puts Handover left of Clear, outside composerSig, and sends C
   assert.match(press, /clearPrep\.value/, 'the same prep text Clear sends');
   assert.ok(!/CLEAR_COMMAND|deliver\(/.test(press), 'the browser never types /clear for a handover');
 });
+
+/*
+ * An API error is written as an assistant record (shape measured on v2.1.322: `type:
+ * 'assistant'`, `isApiErrorMessage: true`, model `<synthetic>`, one text block, the class in
+ * `error`). Before the guard, it read as the answer and the session was cleared with no note.
+ * The fixture is that shape with sandbox content and the `overloaded` class from the binary's
+ * own `StopFailure` list.
+ */
+test('asking: an API error after the prep is not an answer — it fails, and nothing is cleared', async () => {
+  const { normalizeRecord, stitch } = await import('../server/normalize.js');
+  const records = read('test/fixtures/api-error-after-prep.jsonl').trim().split('\n').map((l) => JSON.parse(l));
+  const messages = stitch(records.flatMap(normalizeRecord));
+  const err = messages.find((m) => m.kind === 'assistant');
+  assert.equal(err.apiError, 'overloaded', 'normalize marks the error record');
+  assert.equal(err.model, '<synthetic>');
+
+  const sent = Date.parse('2026-12-08T09:00:00Z');
+  const rec = startHandover(row(), { text: DEFAULT_CLEAR_PREP, now: sent });
+  // Seen working while it retried — the witness that used to clear past an error.
+  const busy = stepHandover(rec, row({ status: 'working' }), { messages: messages.slice(0, 1), now: sent + 1000 }).rec;
+  assert.equal(busy.sawBusy, true);
+  const out = stepHandover(busy, row(), { messages, now: sent + 230_000 });
+  assert.equal(out.act, null, 'never a /clear');
+  assert.equal(out.rec.phase, 'failed');
+  assert.match(out.rec.error, /API error \(overloaded\)\. Nothing was cleared\./);
+});
+
+test('asking: an error, then a real reply after a retry by hand, is answered; an error with no prep record found still stops it', () => {
+  const sent = T0;
+  const rec = fresh();
+  const errored = [
+    { kind: 'user', ts: iso(sent + 500), text: DEFAULT_CLEAR_PREP },
+    { kind: 'assistant', ts: iso(sent + 3000), text: 'API Error: 500', model: '<synthetic>', apiError: 'server_error' },
+  ];
+  const thenReal = [...errored, { kind: 'user', ts: iso(sent + 9000), text: 'try again' }, answered[1]];
+  // Someone typed a retry and the session then answered: the newest word is a real reply.
+  assert.deepEqual(stepHandover(rec, row(), { messages: thenReal, now: sent + 10_000 }).act, { type: 'clear' });
+  // The prep spelled some way `same` cannot match: the press time bounds it instead.
+  const unmatched = [{ kind: 'user', ts: iso(sent + 500), text: 'something else' }, errored[1]];
+  const busy = stepHandover(rec, row({ status: 'working' }), { now: sent + 1000 }).rec;
+  const out = stepHandover(busy, row(), { messages: unmatched, now: sent + 5000 });
+  assert.equal(out.act, null);
+  assert.equal(out.rec.phase, 'failed');
+  // A synthetic record is never the reply that clears.
+  const synthOnly = [errored[0], { kind: 'assistant', ts: iso(sent + 3000), text: 'No response requested.', model: '<synthetic>' }];
+  assert.equal(stepHandover(rec, row(), { messages: synthOnly, now: sent + 5000 }).act, null);
+});

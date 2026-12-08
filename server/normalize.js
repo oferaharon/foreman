@@ -602,11 +602,16 @@ export function normalizeRecord(rec) {
 
   if (type === 'assistant') {
     const blocks = Array.isArray(msg.content) ? msg.content : [];
+    // A failed turn is written as an assistant record too — `isApiErrorMessage`, model
+    // `<synthetic>`, one text block, the class in `error` — and is drawn as a reply exactly
+    // as before. `apiError` is what lets a reader that *waits for* a reply (the Handover's
+    // `asking` phase) refuse to take it for one.
+    const apiError = rec.isApiErrorMessage === true ? String(rec.error || rec.apiError || 'unknown') : null;
     const out = [];
     for (const b of blocks) {
       if (!b || typeof b !== 'object') continue;
       if (b.type === 'text' && b.text?.trim()) {
-        out.push({ ...base, kind: 'assistant', text: b.text, model: msg.model });
+        out.push({ ...base, kind: 'assistant', text: b.text, model: msg.model, ...(apiError ? { apiError } : {}) });
       } else if (b.type === 'thinking' && (b.thinking || '').trim()) {
         out.push({ ...base, kind: 'thinking', text: b.thinking });
       } else if (b.type === 'tool_use') {

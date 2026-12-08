@@ -87,15 +87,49 @@ export function settled(session) {
  * @param {Array<{kind: string, text?: string, ts?: string}>} messages
  */
 export function repliedTo(messages, text, sentAt) {
-  if (!Array.isArray(messages)) return false;
+  const after = afterPrep(messages, text, sentAt);
+  return Boolean(after?.some((r) => isRealReply(r)));
+}
+
+/** An API error is written as an assistant record (`apiError` in `normalize.js`, model
+ *  `<synthetic>`); it is never an answer. */
+const isRealReply = (r) => r?.kind === 'assistant' && !r.apiError && r.model !== '<synthetic>';
+
+/** What the transcript holds after the prep: everything after the last user record carrying
+ *  its text, stamped no earlier than the press — `null` when that record is not there. */
+function afterPrep(messages, text, sentAt) {
+  if (!Array.isArray(messages)) return null;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (m?.kind !== 'user' || !same(m.text, text)) continue;
     const ts = Date.parse(m.ts);
-    if (Number.isFinite(ts) && ts < sentAt - TS_SLACK_MS) return false;
-    return messages.slice(i + 1).some((r) => r?.kind === 'assistant');
+    if (Number.isFinite(ts) && ts < sentAt - TS_SLACK_MS) return null;
+    return messages.slice(i + 1);
   }
-  return false;
+  return null;
+}
+
+/**
+ * Did the turn the prep started end on an API error? The class (`overloaded`,
+ * `server_error`, …) when the newest assistant entry after the prep is one, else `null`.
+ * "After the prep" is the prep's own record when the transcript holds it, and otherwise
+ * anything stamped since the press — so a prep spelled in a way `same` cannot match still
+ * cannot clear past an error turn on the `sawBusy` witness.
+ */
+export function endedInError(messages, text, sentAt) {
+  if (!Array.isArray(messages)) return null;
+  const after =
+    afterPrep(messages, text, sentAt) ??
+    messages.filter((m) => {
+      const ts = Date.parse(m?.ts);
+      return Number.isFinite(ts) && ts >= sentAt - TS_SLACK_MS;
+    });
+  for (let i = after.length - 1; i >= 0; i--) {
+    const r = after[i];
+    if (r?.kind !== 'assistant') continue;
+    return r.apiError ? String(r.apiError) : null;
+  }
+  return null;
 }
 
 /**

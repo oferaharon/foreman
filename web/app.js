@@ -2595,6 +2595,38 @@ async function openSettings() {
   body.append(haSec);
 
   /*
+   * Automatic handover (`server/auto-handover.js`): on by default, by the maintainer's ruling
+   * of 2026-12-08. A server setting like hibernation beside it — the panel acts, not the tab —
+   * so it is saved with the rest and read on the next roster beat. The server answers the
+   * resolved boolean, so an absent key draws as on, which is what the trigger does with it.
+   */
+  const ahSec = document.createElement('section');
+  ahSec.className = 'settings-sec';
+  const ahCap = document.createElement('h3');
+  ahCap.textContent = 'Automatic handover';
+  const ahWrap = document.createElement('label');
+  ahWrap.className = 'settings-choice';
+  const ahBox = document.createElement('input');
+  ahBox.type = 'checkbox';
+  let ahShown = cfg.autoHandover !== false;
+  ahBox.checked = ahShown;
+  const ahText = document.createElement('span');
+  const ahTitle = document.createElement('span');
+  ahTitle.className = 'settings-choice-title';
+  ahTitle.textContent = 'Hand leads and workers over before they compact';
+  const ahHint = document.createElement('span');
+  ahHint.className = 'settings-choice-hint';
+  ahHint.textContent =
+    'From 80% on the footer, the panel presses Handover for a lead or a worker at its next true ' +
+    'idle — the turn finished, nothing asking, nothing queued. It never interrupts: if Claude ' +
+    'Code compacts first, it compacts. Once per conversation; every step is logged to ' +
+    'handover-events.jsonl in the panel’s state folder.';
+  ahText.append(ahTitle, ahHint);
+  ahWrap.append(ahBox, ahText);
+  ahSec.append(ahCap, ahWrap);
+  body.append(ahSec);
+
+  /*
    * Account tags: the nickname each Claude account's sessions wear in their header and rail
    * row (`web/account-tag.js`). One row per account the roster has seen signed in, plus any
    * the file names that are not running now, so a stale one can still be cleared. Blank
@@ -2903,6 +2935,7 @@ async function openSettings() {
     const lmFixes = Boolean(cfg.launchModelError) && (cfg.launchModels || []).includes(lmPick.value);
     if (lmPick.value && (lmPick.value !== lmShown || lmFixes)) patch.launchModel = lmPick.value;
     if (haPick.value && haPick.value !== haShown) patch.hibernateAfter = haPick.value;
+    if (ahBox.checked !== ahShown) patch.autoHandover = ahBox.checked;
     // Only the names that moved: the server merges a delta, so an untouched row is left alone.
     const nickDelta = {};
     for (const a of acInputs) {
@@ -2914,7 +2947,7 @@ async function openSettings() {
       say(
         canEdit
           ? 'Nothing to save.'
-          : 'Nothing to save from here — only the launch model, hibernation and account tags can be changed from this browser.',
+          : 'Nothing to save from here — only the launch model, hibernation, automatic handover and account tags can be changed from this browser.',
       );
       return;
     }
@@ -2937,6 +2970,8 @@ async function openSettings() {
       haStored = typeof out.hibernateAfter === 'string' ? out.hibernateAfter : null;
       haShown = HIBERNATE_CHOICES.includes(haStored) ? haStored : DEFAULT_HIBERNATE;
       haPick.value = haShown;
+      ahShown = out.autoHandover !== false;
+      ahBox.checked = ahShown;
       // Re-seat the names from what is on disk now.
       for (const a of acInputs) {
         const back = (out.accounts || []).find((x) => x.uuid === a.uuid);
@@ -2948,12 +2983,15 @@ async function openSettings() {
       const nickMoved = out.changed?.includes('accountNicknames');
       const nickSaid = nickMoved ? ' Account tags update in a moment.' : '';
       const modelMoved = out.changed?.includes('launchModel');
-      const sleepMoved = out.changed?.includes('hibernateAfter');
-      const sleepSaid = sleepMoved
+      const handMoved = out.changed?.includes('autoHandover');
+      const sleepMoved = out.changed?.includes('hibernateAfter') || handMoved;
+      let sleepSaid = out.changed?.includes('hibernateAfter')
         ? haShown === 'off'
           ? ' Hibernation is off; nothing more will be put to sleep.'
           : ` Idle sessions now sleep after ${hibernateLabel(haShown)}.`
         : '';
+      // Rides `sleepSaid`'s slot so the sentence table below needs no new branch.
+      if (handMoved) sleepSaid += ` Automatic handover is ${ahShown ? 'on' : 'off'}.`;
       say(
         out.restartRequired
           ? `Saved. Takes effect at the next restart (npm run restart-panel) — ${out.restartReason}.` +

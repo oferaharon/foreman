@@ -53,6 +53,17 @@ export function planPath(repo, taskId) {
   return path.join(plansDir(repo), `${taskId}.md`);
 }
 
+/** Where a worker or planner keeps its handover note across a `/clear` — the team dir, never
+ *  the repo, so it is never committed. Its brief names the file; its settings allow the folder. */
+export function handoversDir(repo) {
+  return path.join(teamDir(repo), 'handovers');
+}
+
+/** The handover note for one task. Deterministic, like `planPath`. */
+export function handoverPath(repo, taskId) {
+  return path.join(handoversDir(repo), `${taskId}.md`);
+}
+
 const DEFAULTS = {
   maxWorkers: 3,
   // `setup` is deliberately absent: the worktree-prepare command is detected from the
@@ -227,6 +238,8 @@ export function ensureTeam(repo) {
   // Made here, not at dispatch: a planner's allow rule names this path, and a rule
   // pointing at a folder that does not exist is a rule nobody can check.
   fs.mkdirSync(path.join(dir, 'plans'), { recursive: true });
+  // The same reason for a worker's handover allow rule.
+  fs.mkdirSync(path.join(dir, 'handovers'), { recursive: true });
 
   const configFile = path.join(dir, 'team.json');
   let stored = {};

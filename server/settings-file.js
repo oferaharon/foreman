@@ -273,6 +273,18 @@ export function resolveHibernateAfter({ config = {} } = {}) {
   return isHibernateChoice(raw) ? raw : DEFAULT_HIBERNATE;
 }
 
+/**
+ * Automatic handover (`server/auto-handover.js`): on unless the file says `false`. The
+ * opposite default to hibernation on purpose — by the maintainer's ruling of 2026-12-08 —
+ * and the reason it can be: what it types is the Handover button's own prep, at a true idle,
+ * on leads and workers only, and it never interrupts. Anything but the boolean `false`
+ * reads as on, because the cost of a wrong "off" is a compaction nobody chose.
+ */
+export const DEFAULT_AUTO_HANDOVER = true;
+export function resolveAutoHandover({ config = {} } = {}) {
+  return config?.autoHandover === false ? false : DEFAULT_AUTO_HANDOVER;
+}
+
 /** The `allowedOrigins` array, or an empty one. Anything that isn't an array of strings is
  *  dropped here rather than in `origin.js`, which already refuses what it cannot parse. */
 export function allowedOriginsFrom(config = {}) {
@@ -346,8 +358,9 @@ export const EXPOSURE_KEYS = ['bindHost', 'allowedOrigins'];
  *  on, never who can reach the panel. `hibernateAfter` is the same, by the hibernation
  *  plan's rule: a LAN peer can already `/exit` any session with the bin, and this setting
  *  hands it strictly less — idle, eligible sessions only, every one of which can be woken.
+ *  `autoHandover` likewise: a LAN peer can already press Handover on any row.
  *  `accountNicknames` is a label on a tag and decides nothing at all. */
-export const WRITABLE_KEYS = ['bindHost', 'allowedOrigins', 'launchModel', 'hibernateAfter', 'accountNicknames'];
+export const WRITABLE_KEYS = ['bindHost', 'allowedOrigins', 'launchModel', 'hibernateAfter', 'autoHandover', 'accountNicknames'];
 
 /** The writable keys the running panel reads only once, at boot — a change to one of these
  *  is what a restart notice is for. `launchModel` is not among them: it is read at launch. */
@@ -535,6 +548,13 @@ export function validateConfigPatch(body, { normalizeOrigin } = {}) {
       return { ok: false, status: 400, error: `hibernateAfter ${shown} is not a choice. ${HIBERNATE_RULE}` };
     }
     patch.hibernateAfter = raw;
+  }
+
+  if ('autoHandover' in body) {
+    if (typeof body.autoHandover !== 'boolean') {
+      return { ok: false, status: 400, error: 'autoHandover must be true or false.' };
+    }
+    patch.autoHandover = body.autoHandover;
   }
 
   if ('accountNicknames' in body) {
