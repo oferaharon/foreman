@@ -993,20 +993,24 @@ phone has no clear button.
 
 **Automatic handover** (`server/auto-handover.js`, on by default, a checkbox in settings
 under Hibernation, `autoHandover: false` in `config.json` to turn it off) presses the same
-button for a **lead or a worker** — never a plain session — once its footer reads **80%**
-(the share of Claude Code's auto-compact window, which fires about 92%). It never
+button for a **lead or a worker** — never a plain session — once the `ctx` percentage on its
+row reaches the number beside the checkbox: **80** unless you change it, whole numbers from 50
+to 90 (`autoHandoverAt`, spelled once in `web/handover-at.js`; anything else in the file reads
+as 80). It counts against Claude Code's auto-compact window, not the full 1M, and compaction
+fires about 92%. Both settings are read on every roster beat, with no restart; moving the number
+under an armed session neither logs a compaction nor fires a second time. It never
 interrupts: it waits for a true idle (turn over, no box or dialog, nothing queued, the
 terminal's input line empty) held for ten seconds, and if compaction comes first, that is
 logged and left alone. One fire per conversation; after a failure it re-arms only once the
-footer has read under 80% and crossed it again. A missing percentage is "don't know" and
+percentage has fallen under the threshold and crossed it again. A missing percentage is "don't know" and
 does nothing. A worker or planner's brief names its note file, `<teamDir>/handovers/<task>.md`
 (allowed by its settings, outside the repo, never committed), and tells it to read it on
 *welcome back*; a lead's brief already keeps its handover in `decisions.md`. Every step is one
-JSON line in **`<stateDir>/handover-events.jsonl`** — `armed`, `fired` (with seconds waited
-since armed), `cleared`, `resumed` (the footer after the fresh session's first turn),
+JSON line in **`<stateDir>/handover-events.jsonl`** — `armed` (with the `threshold` in force), `fired` (with seconds waited
+since armed), `cleared`, `resumed` (the percentage after the fresh session's first turn),
 `failed` (with the reason), `compacted-first`, and `manual` for a button press — each with
 time, session name, role, repo, task, model and `contextPct`, never message text; the panel
-log carries the same as a `handover:` line. `compacted-first` is a known footer reading 25 or
+log carries the same as a `handover:` line. `compacted-first` is a known reading 25 or
 more points under the conversation's peak while armed and with no handover running — the
 same session id, since compaction keeps it and `/clear` does not.
 The **Events** button beside the checkbox opens that log as a table, one row per attempt, newest first (`GET /api/handover-events`, paired read-only by `server/handover-events.js`).

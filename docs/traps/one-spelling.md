@@ -96,6 +96,11 @@ edit; read them all only if you are about to add a second reader of something.
   instance here that was not paid for first.
   [launch#the-hibernation-choices-are-spelled-once](launch.md#the-hibernation-choices-are-spelled-once)
 
+- **The automatic handover percentage.** `web/handover-at.js` (the default, the 50–90 range, the
+  check and the sentence a refusal comes back with) is the same shape: a leaf the settings box
+  loads and `server/settings-file.js` imports, so the field, the validator and the resolver
+  cannot disagree about what is allowed.
+
 - **`@all`, the parse's word and the menu's first row.** `web/mention-all.js` (`ALL_MENTION`)
   is a leaf under `web/` that `server/rooms-line.js` imports for `addressing` and that
   `web/rooms-pane.js` imports for `mentionMatches` — so the composer's `@` menu, desktop and

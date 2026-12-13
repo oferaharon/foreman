@@ -885,6 +885,10 @@ body.row-dragging * { cursor: row-resize !important; }
 }
 .settings-ah-line > .settings-choice { flex: 1 1 auto; min-width: 0; }
 .settings-ah-events { flex: none; margin-top: 0.35rem; }
+.settings-ah-at { margin-top: 0.35rem; }
+.settings-ah-at:has(input:disabled) { opacity: 0.55; }
+.settings-ah-at-input { flex: 0 0 4.5rem; margin-top: 0; }
+.settings-ah-at-input input:disabled { opacity: 1; }
 
 /* The Events table: `.is-wide`'s document width, and the table alone scrolls sideways at a
    narrow width rather than squeezing eight columns into wrapped stubs. No `hidden` toggles

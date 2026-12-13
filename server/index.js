@@ -110,6 +110,7 @@ import {
   resolveLaunchModel,
   resolveHibernateAfter,
   resolveAutoHandover,
+  resolveAutoHandoverAt,
   HIBERNATE_RULE,
   readNicknames,
   NICKNAME_MAX,
@@ -804,14 +805,16 @@ const handovers = new HandoverRunner({
 });
 /*
  * Automatic handover (`auto-handover.js`): the same runner, pressed by the panel for a lead or
- * a worker at 80% on the footer, at a true idle only. After the runner's own beat, so a phase
+ * a worker whose `contextPct` reaches `autoHandoverAt` (80 by default), at a true idle only. After the runner's own beat, so a phase
  * it just moved is what the trigger reads. On unless `config.json` says `autoHandover: false`,
  * read every beat off the cache the settings write refreshes.
  */
 let autoHandoverOn = resolveAutoHandover({ config: readConfigFile(CONFIG_FILE).config });
+let autoHandoverAt = resolveAutoHandoverAt({ config: readConfigFile(CONFIG_FILE).config });
 const autoHandover = new AutoHandover({
   runner: handovers,
   enabled: () => autoHandoverOn,
+  threshold: () => autoHandoverAt,
   composerEmpty: readComposerEmpty,
   record: (event) => appendEvent(path.join(STATE_DIR, EVENTS_FILE_NAME), event),
   log: (line) => console.log(line),
@@ -5238,6 +5241,7 @@ app.get('/api/config', (req, res) => {
     hibernateRule: HIBERNATE_RULE,
     // Resolved, never `null`: absent reads as on (`resolveAutoHandover`), and the box draws it.
     autoHandover: resolveAutoHandover({ config }),
+    autoHandoverAt: resolveAutoHandoverAt({ config }),
     // Accounts the roster has seen signed in, plus any the file names a nickname for that
     // are not running now — so a nickname can be cleared for an account that has gone.
     accounts: accountsForSettings(readNicknames(config)),
@@ -5286,7 +5290,7 @@ app.patch('/api/config', (req, res) => {
   const check = validateConfigPatch(body, { normalizeOrigin });
   if (!check.ok) return res.status(check.status).json({ error: check.error });
   if (!Object.keys(check.patch).length) {
-    return res.status(400).json({ error: 'Nothing to change — send bindHost, allowedOrigins, launchModel, hibernateAfter, autoHandover or accountNicknames.' });
+    return res.status(400).json({ error: 'Nothing to change — send bindHost, allowedOrigins, launchModel, hibernateAfter, autoHandover, autoHandoverAt or accountNicknames.' });
   }
 
   const written = writeConfigFile(CONFIG_FILE, check.patch);
@@ -5310,6 +5314,7 @@ app.patch('/api/config', (req, res) => {
   const restartRequired = written.changed.some((key) => BOOT_READ_KEYS.includes(key));
   // `hibernateAfter` is read at every pass; this makes the frame say it at once.
   autoHandoverOn = resolveAutoHandover({ config: written.config });
+  autoHandoverAt = resolveAutoHandoverAt({ config: written.config });
   if (written.changed.includes('hibernateAfter')) {
     hibernateAfter = resolveHibernateAfter({ config: written.config });
     broadcastRoster();
@@ -5338,6 +5343,7 @@ app.patch('/api/config', (req, res) => {
     },
     hibernateAfter: written.config.hibernateAfter === undefined ? null : written.config.hibernateAfter,
     autoHandover: resolveAutoHandover({ config: written.config }),
+    autoHandoverAt: resolveAutoHandoverAt({ config: written.config }),
     accounts: accountsForSettings(readNicknames(written.config)),
     changed: written.changed,
     restartRequired,

@@ -126,6 +126,7 @@ import {
   wokenSession,
 } from './asleep.js';
 // The idle times the settings picker offers — the one spelling, shared with the validator.
+import { DEFAULT_HANDOVER_AT, HANDOVER_AT_MAX, HANDOVER_AT_MIN, HANDOVER_AT_RULE, isHandoverAt } from './handover-at.js';
 import { DEFAULT_HIBERNATE, HIBERNATE_CHOICES, hibernateLabel } from './hibernate-choices.js';
 // ^ when a folder heading is furniture, and how the row's title splits into the path it
 // sits on and the leaf that names it. The eleventh pure module under `web/`, and both
@@ -2617,7 +2618,7 @@ async function openSettings() {
   const ahHint = document.createElement('span');
   ahHint.className = 'settings-choice-hint';
   ahHint.textContent =
-    'From 80% on the footer, the panel presses Handover for a lead or a worker at its next true ' +
+    'From the percentage below, the panel presses Handover for a lead or a worker at its next true ' +
     'idle — the turn finished, nothing asking, nothing queued. It never interrupts: if Claude ' +
     'Code compacts first, it compacts. Once per conversation; every step is logged to ' +
     'handover-events.jsonl in the panel’s state folder.';
@@ -2635,7 +2636,35 @@ async function openSettings() {
   ahEvents.title = 'Every handover so far, from handover-events.jsonl';
   ahEvents.onclick = () => openHandoverEvents();
   ahLine.append(ahWrap, ahEvents);
-  ahSec.append(ahCap, ahLine);
+  // The percentage it starts at: default and range from the one spelling (`handover-at.js`)
+  // the server validates against. Off with the toggle, since nothing reads it then.
+  const ahAtRow = document.createElement('label');
+  ahAtRow.className = 'settings-model settings-ah-at';
+  const ahAtText = document.createElement('span');
+  ahAtText.textContent = `hand over from (ctx %, ${HANDOVER_AT_MIN}–${HANDOVER_AT_MAX})`;
+  const ahAt = document.createElement('input');
+  ahAt.type = 'number';
+  ahAt.min = String(HANDOVER_AT_MIN);
+  ahAt.max = String(HANDOVER_AT_MAX);
+  ahAt.step = '1';
+  let ahAtShown = isHandoverAt(cfg.autoHandoverAt) ? cfg.autoHandoverAt : DEFAULT_HANDOVER_AT;
+  ahAt.value = String(ahAtShown);
+  ahAt.disabled = !ahBox.checked;
+  ahAt.oninput = () => say('');
+  ahBox.onchange = () => {
+    ahAt.disabled = !ahBox.checked;
+    say('');
+  };
+  const ahAtWrap = document.createElement('span');
+  ahAtWrap.className = 'settings-add settings-ah-at-input';
+  ahAtWrap.append(ahAt);
+  ahAtRow.append(ahAtText, ahAtWrap);
+  const ahAtHint = document.createElement('p');
+  ahAtHint.className = 'settings-flag';
+  ahAtHint.textContent =
+    'The ctx % shown on the session’s row. It counts against the point where Claude Code ' +
+    `compacts, not the full 1M. Default ${DEFAULT_HANDOVER_AT}; applies at once.`;
+  ahSec.append(ahCap, ahLine, ahAtRow, ahAtHint);
   body.append(ahSec);
 
   /*
@@ -2948,6 +2977,15 @@ async function openSettings() {
     if (lmPick.value && (lmPick.value !== lmShown || lmFixes)) patch.launchModel = lmPick.value;
     if (haPick.value && haPick.value !== haShown) patch.hibernateAfter = haPick.value;
     if (ahBox.checked !== ahShown) patch.autoHandover = ahBox.checked;
+    if (ahBox.checked && ahAt.value !== String(ahAtShown)) {
+      // Blank, or text the number field could not read, is `''` here.
+      const at = ahAt.value === '' ? null : Number(ahAt.value);
+      if (!isHandoverAt(at)) {
+        say(HANDOVER_AT_RULE, 'err');
+        return;
+      }
+      if (at !== ahAtShown) patch.autoHandoverAt = at;
+    }
     // Only the names that moved: the server merges a delta, so an untouched row is left alone.
     const nickDelta = {};
     for (const a of acInputs) {
@@ -2984,6 +3022,9 @@ async function openSettings() {
       haPick.value = haShown;
       ahShown = out.autoHandover !== false;
       ahBox.checked = ahShown;
+      ahAtShown = isHandoverAt(out.autoHandoverAt) ? out.autoHandoverAt : DEFAULT_HANDOVER_AT;
+      ahAt.value = String(ahAtShown);
+      ahAt.disabled = !ahShown;
       // Re-seat the names from what is on disk now.
       for (const a of acInputs) {
         const back = (out.accounts || []).find((x) => x.uuid === a.uuid);
@@ -2996,7 +3037,8 @@ async function openSettings() {
       const nickSaid = nickMoved ? ' Account tags update in a moment.' : '';
       const modelMoved = out.changed?.includes('launchModel');
       const handMoved = out.changed?.includes('autoHandover');
-      const sleepMoved = out.changed?.includes('hibernateAfter') || handMoved;
+      const handAtMoved = out.changed?.includes('autoHandoverAt');
+      const sleepMoved = out.changed?.includes('hibernateAfter') || handMoved || handAtMoved;
       let sleepSaid = out.changed?.includes('hibernateAfter')
         ? haShown === 'off'
           ? ' Hibernation is off; nothing more will be put to sleep.'
@@ -3004,6 +3046,7 @@ async function openSettings() {
         : '';
       // Rides `sleepSaid`'s slot so the sentence table below needs no new branch.
       if (handMoved) sleepSaid += ` Automatic handover is ${ahShown ? 'on' : 'off'}.`;
+      if (handAtMoved) sleepSaid += ` Handover now starts at ${ahAtShown}%.`;
       say(
         out.restartRequired
           ? `Saved. Takes effect at the next restart (npm run restart-panel) — ${out.restartReason}.` +

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  ARM_PCT,
   AutoHandover,
   decide,
   eligible,
@@ -11,7 +10,8 @@ import {
   knownPct,
   trulyIdle,
 } from '../server/auto-handover.js';
-import { DEFAULT_AUTO_HANDOVER, resolveAutoHandover, validateConfigPatch, WRITABLE_KEYS } from '../server/settings-file.js';
+import { DEFAULT_HANDOVER_AT, HANDOVER_AT_MAX, HANDOVER_AT_MIN, HANDOVER_AT_RULE } from '../web/handover-at.js';
+import { DEFAULT_AUTO_HANDOVER, resolveAutoHandover, resolveAutoHandoverAt, validateConfigPatch, WRITABLE_KEYS } from '../server/settings-file.js';
 import { handoverPath, handoversDir } from '../server/team.js';
 import { workerBrief, plannerBrief } from '../server/worker-brief.js';
 
@@ -69,7 +69,7 @@ test('a missing contextPct is "don\'t know", never a number', () => {
 });
 
 test('arms at 80% once, and fires only after a true idle has held', () => {
-  const beats = walk([row({ contextPct: 79, status: 'working' }), row({ contextPct: ARM_PCT, status: 'working' }), row({ contextPct: 82, status: 'working' })]);
+  const beats = walk([row({ contextPct: 79, status: 'working' }), row({ contextPct: DEFAULT_HANDOVER_AT, status: 'working' }), row({ contextPct: 82, status: 'working' })]);
   assert.deepEqual(beats.map((b) => b.events.map((e) => e.event)), [[], ['armed'], []]);
   assert.ok(beats.every((b) => !b.fire), 'never while working');
   // Idle starts: not yet settled long enough.
@@ -102,7 +102,7 @@ test('never fires on a box, a dialog, a queue, a frozen queue, or a running hand
   assert.equal(decide(a.state, row({ contextPct: 85 }), { now: T0 + IDLE_SETTLE_MS + 1, running: true }).fire, false);
 });
 
-test('a spent conversation does not re-fire until the footer drops under 80 and crosses again', () => {
+test('a spent conversation does not re-fire until the reading drops under 80 and crosses again', () => {
   const a = decide(turned(), row({ contextPct: 85 }), { now: T0 });
   const spent = { ...a.state, spent: true };
   const still = decide(spent, row({ contextPct: 88 }), { now: T0 + 60_000 });
@@ -133,7 +133,7 @@ test('a sharp drop while armed and nothing of ours running is compacted-first; a
 
 /* ---------------------------------------------------------------- the I/O ---- */
 
-function bench({ on = true, composer = true, startThrows = null } = {}) {
+function bench({ on = true, at = DEFAULT_HANDOVER_AT, composer = true, startThrows = null } = {}) {
   const recs = new Map();
   const started = [];
   const events = [];
@@ -151,6 +151,7 @@ function bench({ on = true, composer = true, startThrows = null } = {}) {
   const auto = new AutoHandover({
     runner,
     enabled: () => on,
+    threshold: () => at,
     composerEmpty: async () => composer,
     record: (e) => events.push(e),
     log: (l) => lines.push(l),
@@ -165,7 +166,8 @@ function bench({ on = true, composer = true, startThrows = null } = {}) {
     advance(IDLE_SETTLE_MS + 1);
     await auto.tick(rows.map((r) => ({ ...r, contextPct: 50 })));
   };
-  return { auto, recs, started, events, lines, advance, warm };
+  const setAt = (v) => (at = v);
+  return { auto, recs, started, events, lines, advance, warm, setAt };
 }
 
 test('the trigger presses the runner once, logs armed → fired → cleared → resumed, and no message text', async () => {
@@ -284,6 +286,82 @@ test('the setting is on unless the file says false, and only a boolean is writte
   assert.ok(WRITABLE_KEYS.includes('autoHandover'));
   assert.deepEqual(validateConfigPatch({ autoHandover: false }, { normalizeOrigin: (o) => o }), { ok: true, patch: { autoHandover: false } });
   assert.equal(validateConfigPatch({ autoHandover: 'off' }, { normalizeOrigin: (o) => o }).ok, false);
+});
+
+test('the threshold is 80 unless the file holds a whole number from 50 to 90', () => {
+  assert.deepEqual([DEFAULT_HANDOVER_AT, HANDOVER_AT_MIN, HANDOVER_AT_MAX], [80, 50, 90]);
+  for (const v of [undefined, null, '70', 49, 91, 70.5, NaN, true, [70]]) {
+    assert.equal(resolveAutoHandoverAt({ config: { autoHandoverAt: v } }), 80, String(v));
+  }
+  for (const v of [50, 65, 90]) assert.equal(resolveAutoHandoverAt({ config: { autoHandoverAt: v } }), v);
+  const patch = (v) => validateConfigPatch({ autoHandoverAt: v }, { normalizeOrigin: (o) => o });
+  for (const v of [50, 90]) assert.deepEqual(patch(v), { ok: true, patch: { autoHandoverAt: v } });
+  for (const v of [49, 91, 70.5, '70', null, true]) {
+    const out = patch(v);
+    assert.equal(out.ok, false, String(v));
+    assert.equal(out.status, 400);
+    assert.ok(out.error.includes(HANDOVER_AT_RULE));
+  }
+  assert.ok(WRITABLE_KEYS.includes('autoHandoverAt'));
+});
+
+test('it arms at a custom threshold, and the armed event says which', () => {
+  const at = (pct, threshold) => decide(turned(), row({ contextPct: pct }), { now: T0, threshold });
+  assert.deepEqual(at(64, 65).events, []);
+  assert.deepEqual(at(65, 65).events, [{ event: 'armed', pct: 65, threshold: 65 }]);
+  assert.deepEqual(at(89, 90).events, []);
+  assert.deepEqual(at(80).events, [{ event: 'armed', pct: 80, threshold: 80 }]);
+});
+
+test('a compaction that lands still over a low threshold is logged, then armed afresh', () => {
+  const beat = (state, pct, i) => decide(state, row({ contextPct: pct, status: 'working' }), { now: T0 + i * 2000, threshold: 50 });
+  const a = beat(turned(), 90, 0);
+  const b = beat(a.state, 55, 1);
+  assert.deepEqual(b.events.map((e) => [e.event, e.pct, e.peakPct]), [['compacted-first', 55, 90]]);
+  assert.equal(b.fire, false);
+  assert.deepEqual(beat(b.state, 55, 2).events.map((e) => e.event), ['armed']);
+});
+
+test('the threshold is read every beat: raised past an armed session it disarms quietly, lowered it arms', async () => {
+  const c = bench();
+  await c.warm(row());
+  await c.auto.tick([row({ contextPct: 84, status: 'working' })]);
+  c.setAt(90);
+  await c.auto.tick([row({ contextPct: 84, status: 'working' })]);
+  c.advance(IDLE_SETTLE_MS + 1);
+  await c.auto.tick([row({ contextPct: 84 })]);
+  c.advance(IDLE_SETTLE_MS + 1);
+  await c.auto.tick([row({ contextPct: 84 })]);
+  assert.deepEqual(c.events.map((e) => e.event), ['armed'], 'no compaction was logged');
+  assert.deepEqual(c.started, [], 'under the new line, so it does not fire');
+  c.setAt(70);
+  await c.auto.tick([row({ contextPct: 84 })]);
+  assert.deepEqual(c.events.map((e) => [e.event, e.threshold]), [['armed', 80], ['armed', 70], ['fired', undefined]]);
+  assert.deepEqual(c.started, ['%7']);
+});
+
+test('raising the threshold and lowering it again does not fire a spent conversation twice', async () => {
+  const b = bench();
+  await b.warm(row());
+  await b.auto.tick([row({ contextPct: 84 })]);
+  b.advance(IDLE_SETTLE_MS + 1);
+  await b.auto.tick([row({ contextPct: 84 })]);
+  assert.deepEqual(b.started, ['%7']);
+  // Moved before the next beat, and the handover then fails on the same conversation.
+  b.setAt(90);
+  b.recs.set('%7', { phase: 'failed', error: 'Timed out.' });
+  for (const at of [90, 90, 80, 60, 90, 80]) {
+    b.setAt(at);
+    b.advance(IDLE_SETTLE_MS + 1);
+    await b.auto.tick([row({ contextPct: 84 })]);
+  }
+  assert.deepEqual(b.started, ['%7'], 'once');
+  assert.deepEqual(b.events.map((e) => e.event), ['armed', 'fired', 'failed']);
+  // A real fall under every threshold it has seen re-arms it, as before.
+  await b.auto.tick([row({ contextPct: 55 })]);
+  await b.auto.tick([row({ contextPct: 81 })]);
+  assert.equal(b.events.at(-2).event, 'armed');
+  assert.equal(b.events.at(-1).event, 'fired');
 });
 
 test('a worker and a planner are told where their handover note goes — the team dir, not the repo', () => {
