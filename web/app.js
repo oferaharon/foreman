@@ -6807,6 +6807,7 @@ async function openHandoverEvents() {
     cells.forEach((text, i) => {
       const td = document.createElement('td');
       td.textContent = text;
+      if (i === 2) td.className = 'handover-session';
       if (i === 4 && r.task) td.title = r.task;
       if (i === 8) td.className = `handover-outcome ${outCls}`.trim();
       if (i === 6 || i === 7) td.className = 'is-num';
