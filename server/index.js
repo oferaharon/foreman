@@ -50,6 +50,7 @@ import { flushQueues as flushQueuesWith, interruptPane } from './queue-flush.js'
 import { PaneLock } from './claim.js';
 import { PinStore, carryPinOrder, splitPinOrder } from './pins.js';
 import { RateLimitStore } from './rate-limits.js';
+import { ContextFigures } from './context-figures.js';
 import { GroupStore } from './groups.js';
 import {
   SnapshotStore,
@@ -254,6 +255,9 @@ setInterval(async () => {
 }, 30_000).unref?.();
 
 const registry = new SessionRegistry(status, readState, queue, pins, tasks);
+// Fed by `POST /status`, read by every row's `contextPct`.
+const contextFigures = new ContextFigures();
+registry.contextFigures = contextFigures;
 
 /*
  * Hibernation (`hibernate.js` decides, `hibernate-loop.js` acts, this file wires). Sleepers
@@ -524,6 +528,8 @@ app.post('/status', async (req, res) => {
   res.status(204).end();
   try {
     const body = req.body || {};
+    // No broadcast of its own: the next roster poll reads it and the diff carries it.
+    contextFigures.ingest(body);
     if (rateLimits.ingest(body, Date.now(), await statusAccount(body))) broadcastRoster();
   } catch {
     /* never let a malformed payload take the server down */

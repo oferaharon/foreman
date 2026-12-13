@@ -147,6 +147,8 @@ question box is `dialog` + `question`, not `needs-decision`.
   [→](docs/traps/pane-parsers.md#the-rows-and-what-their-title-is--measured-on-v21322)
 - `server/transcript.js` · `server/sessions.js` · `server/tmux.js` — **The footer's right-hand slot rotates.**
   [→](docs/traps/pane-parsers.md#the-footers-rotating-slot)
+- `server/context-figures.js` · `server/sessions.js` · `server/tmux.js` — **A narrow pane cuts the footer off mid-number, so a row's `ctx` comes from the status-line payload…**
+  [→](docs/traps/pane-parsers.md#a-cut-off-footer)
 - `server/effort.js` · `web/app.js` · `test/fixtures/dialog-effort-v296*.txt` — **v2.1.296 put the Ultracode toggle on the track's own line…**
   [→](docs/traps/pane-parsers.md#the-effort-slider)
 - `server/tmux.js` · `server/sessions.js` — **`bypass permissions` is on the mode line but is not a mode.**

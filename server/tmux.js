@@ -349,6 +349,8 @@ function dialogTitle(nonEmpty) {
  * will say before the terminal has redrawn it, and two spellings of one naming contract
  * is the `isLeadName` mistake in another costume.
  */
+/* The `%` is required: a narrow pane cuts this line to `ctx: 3…`, which is 3% or 38% and is
+ * read as neither. The row prefers the status-line payload's figure (`context-figures.js`). */
 const CTX_RE = /\bctx:\s*(\d+)%/;
 
 /**

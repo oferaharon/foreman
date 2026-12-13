@@ -1571,7 +1571,10 @@ That missing footer costs something, though: the model and context percentage ar
 from it, so a session blocked on a box reports neither for as long as it is blocked. The
 roster keeps the last footer each pane actually drew — the same memory it keeps of the mode
 line for `bypass` — which is why a session that is asking you something still shows its
-model rather than going blank while you decide.
+model rather than going blank while you decide. The percentage has a better source than that
+line: Claude Code hands it to the status-line command, the wrapper posts it to `/status`, and
+`server/context-figures.js` keeps it per conversation, so it survives a box and a pane too
+narrow to draw it. The footer is read for it only where no such post has arrived.
 
 ### Approving a plan
 

@@ -10,6 +10,7 @@ import { probe } from './transcript.js';
 import { slugFor, isLeadName } from './launch.js';
 import { OPEN_STATES } from './tasks.js';
 import { rememberGhost } from './ghost.js';
+import { contextPctOf } from './context-figures.js';
 import { forgeSummary } from './forge.js';
 import { DEFAULT_CONFIG_DIR, projectsDirOf, withNickname } from './account.js';
 
@@ -133,8 +134,9 @@ export async function forgesFor(dirs, resolve = forgeSummary) {
  * Both are scraped off the composer footer, and a session holding a question box, a
  * permission prompt or a picker has no composer footer to scrape — the same shape as
  * `bypass`, and the same rule: nothing on screen is not the same as nothing. Effort escapes
- * this by living on every assistant record in the transcript; these two have nowhere else
- * to come from.
+ * this by living on every assistant record in the transcript; the model has nowhere else to
+ * come from, and the percentage only the status-line payload, which the row prefers when one
+ * has arrived (`contextPctOf`).
  *
  * They move together because they share one line, so a footer drawn *without* a `ctx:` —
  * a session that has spent no context yet — clears the remembered percentage rather than
@@ -210,7 +212,7 @@ export class SessionRegistry extends EventEmitter {
     // paneId -> the last footer this pane actually drew, for the same reason and with the
     // same rule: model and `ctx:` are scraped off the composer footer, and a session
     // holding a question box has no footer to scrape. Effort escapes this by living in
-    // the transcript; these two have nowhere else to come from.
+    // the transcript; the percentage here is only the fallback for `contextFigures` below.
     this.footers = new Map();
     // paneId -> the suggestion Claude Code is currently offering in that pane's composer.
     // Same memory shape as `footers`, one rule stricter: it is dropped the moment the pane
@@ -232,6 +234,10 @@ export class SessionRegistry extends EventEmitter {
     // label them with — both set by index.js. Without a reader every row's `account` is
     // `null`, which draws no tag.
     this.accounts = null;
+    // Each conversation's own percentage off the status-line payload (`context-figures.js`),
+    // set by index.js. It beats the footer, which a narrow pane cuts off; without it every
+    // row's `contextPct` is the footer's, as before.
+    this.contextFigures = null;
     this.nicknames = () => ({});
     // The known config dirs (`KnownConfigDirs`, `account.js`), set by index.js: every root
     // whose `projects/` is scanned. Without it only the default root is, as before.
@@ -648,7 +654,7 @@ export class SessionRegistry extends EventEmitter {
         plan: scrape?.plan || null,
         question: scrape?.question || null,
         model: footer.model,
-        contextPct: footer.contextPct,
+        contextPct: contextPctOf(this.contextFigures, meta.sessionId, footer.contextPct),
         // Claude Code's own guess at the next prompt, offered as dim text in its composer.
         // An offer, never history — it is drawn above the panel's composer and never in the
         // transcript, for the same reason ghost text is not typed text.
