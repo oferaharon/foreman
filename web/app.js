@@ -16984,12 +16984,11 @@ function createPane(slot, host) {
     let clearLabel = null;
     let termBtn = null;
     /*
-     * Clear is hidden while Handover is on trial (the maintainer's call): the button is not
-     * built at all, so there is nothing for a `display` rule to beat `[hidden]` with. Set
-     * this to `true` to bring it back — `pressClear`, `paintClearButton`, `clear-phase.js` and
-     * the `clearPrep` pref are all still here, and Handover reuses the prep text.
+     * Clear is built, beside Handover. `false` leaves the button out altogether, so there
+     * is nothing for a `display` rule to beat `[hidden]` with; Handover reuses the
+     * `clearPrep` text either way.
      */
-    const SHOW_CLEAR_BUTTON = false;
+    const SHOW_CLEAR_BUTTON = true;
     if (s.interactive) {
       /*
        * Handover, immediately left of Clear: Clear's prep, `/clear` once answered, then
