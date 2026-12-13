@@ -2,8 +2,8 @@ import fs from 'node:fs';
 
 /*
  * The handover log, read back: `<stateDir>/handover-events.jsonl` (written by
- * `auto-handover.js`) folded into one row per handover attempt, for the Events table beside
- * the "Automatic handover" toggle in Settings.
+ * `auto-handover.js`) folded into one row per handover attempt and one per compaction, for the
+ * Events table beside the "Automatic handover" toggle in Settings. `type` says which a row is.
  *
  * Read-only, and it never writes settings. What it returns is a whitelist of fields — names,
  * roles, percentages, outcomes — so nothing a future event happens to carry can reach the
@@ -14,7 +14,10 @@ import fs from 'node:fs';
  *   session. `cleared` marks it, `resumed` closes it done, `failed` closes it failed.
  * - A `failed` with no open row is its own row: the trigger's `runner.start` threw before
  *   anything was fired.
- * - `compacted-first` is its own row — Claude Code compacted before the handover could run.
+ * - `compaction` is its own row, once per `uuid`; `compaction-after` fills in its After. It has
+ *   no trigger: nobody handed anything over.
+ * - `compacted-first` is what builds before 2026-12-13 wrote, for an armed session only. The
+ *   same kind of row.
  * - `armed` makes no row.
  * - A row still open when the same session opens another never logged its end (a panel
  *   restart mid-handover drops the follower): `unknown`. One still open at the end of the log
@@ -32,8 +35,9 @@ const str = (v) => (typeof v === 'string' && v ? v : null);
 /** The pane's key: the tmux session survives `/clear`; the session id does not. */
 const keyOf = (e) => str(e.session) || str(e.sessionId);
 
-function rowFrom(e, trigger) {
+function rowFrom(e, trigger, type = 'handover') {
   return {
+    type,
     ts: str(e.ts),
     session: str(e.session),
     sessionId: str(e.sessionId),
@@ -57,6 +61,7 @@ function rowFrom(e, trigger) {
 export function pairHandoverEvents(events) {
   const rows = [];
   const open = new Map(); // key -> row
+  const compactions = new Map(); // uuid -> row
   for (const e of events || []) {
     if (!e || typeof e !== 'object' || typeof e.event !== 'string') continue;
     const key = keyOf(e);
@@ -97,14 +102,24 @@ export function pairHandoverEvents(events) {
         open.delete(key);
         break;
       }
+      case 'compaction':
       case 'compacted-first': {
-        const row = rowFrom(e, 'auto');
-        row.outcome = 'compacted-first';
-        row.beforePct = num(e.peakPct);
-        row.afterPct = num(e.pct) ?? num(e.contextPct);
-        if (e.afterFailure === true) row.afterFailure = true;
-        if (e.off === true) row.off = true;
+        const uuid = str(e.uuid);
+        if (uuid && compactions.has(uuid)) break;
+        const row = rowFrom(e, null, 'compaction');
+        row.outcome = 'compacted';
+        if (e.event === 'compacted-first') {
+          row.beforePct = num(e.peakPct);
+          row.afterPct = num(e.pct) ?? num(e.contextPct);
+        }
+        for (const flag of ['afterFailure', 'during', 'off']) if (e[flag] === true) row[flag] = true;
+        if (uuid) compactions.set(uuid, row);
         rows.push(row);
+        break;
+      }
+      case 'compaction-after': {
+        const row = compactions.get(str(e.uuid));
+        if (row) row.afterPct = num(e.pct);
         break;
       }
       default:
@@ -116,10 +131,10 @@ export function pairHandoverEvents(events) {
 
 /** The count line's numbers. `handovers` is every attempt; compactions are counted apart. */
 export function countRows(rows) {
-  const c = { handovers: 0, done: 0, failed: 0, compactedFirst: 0, pending: 0, unknown: 0 };
+  const c = { handovers: 0, done: 0, failed: 0, compactions: 0, pending: 0, unknown: 0 };
   for (const r of rows) {
-    if (r.outcome === 'compacted-first') {
-      c.compactedFirst += 1;
+    if (r.type === 'compaction') {
+      c.compactions += 1;
       continue;
     }
     c.handovers += 1;

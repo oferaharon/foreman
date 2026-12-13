@@ -125,6 +125,9 @@ import {
   waitingText,
   wokenSession,
 } from './asleep.js';
+// How a row of the Events table reads, and the handover percentage's default and range.
+import { eventCounts, eventOutcome, eventType } from './handover-events-view.js';
+import { DEFAULT_HANDOVER_AT, HANDOVER_AT_MAX, HANDOVER_AT_MIN, HANDOVER_AT_RULE, isHandoverAt } from './handover-at.js';
 // The idle times the settings picker offers — the one spelling, shared with the validator.
 import { DEFAULT_HIBERNATE, HIBERNATE_CHOICES, hibernateLabel } from './hibernate-choices.js';
 // ^ when a folder heading is furniture, and how the row's title splits into the path it
@@ -2617,7 +2620,7 @@ async function openSettings() {
   const ahHint = document.createElement('span');
   ahHint.className = 'settings-choice-hint';
   ahHint.textContent =
-    'From 80% on the footer, the panel presses Handover for a lead or a worker at its next true ' +
+    'From the percentage below, the panel presses Handover for a lead or a worker at its next true ' +
     'idle — the turn finished, nothing asking, nothing queued. It never interrupts: if Claude ' +
     'Code compacts first, it compacts. Once per conversation; every step is logged to ' +
     'handover-events.jsonl in the panel’s state folder.';
@@ -2632,10 +2635,38 @@ async function openSettings() {
   ahEvents.type = 'button';
   ahEvents.className = 'ghost-btn settings-ah-events';
   ahEvents.textContent = 'Events';
-  ahEvents.title = 'Every handover so far, from handover-events.jsonl';
+  ahEvents.title = 'Every handover and compaction so far, from handover-events.jsonl';
   ahEvents.onclick = () => openHandoverEvents();
   ahLine.append(ahWrap, ahEvents);
-  ahSec.append(ahCap, ahLine);
+  // The percentage it starts at: default and range from the one spelling (`handover-at.js`)
+  // the server validates against. Off with the toggle, since nothing reads it then.
+  const ahAtRow = document.createElement('label');
+  ahAtRow.className = 'settings-model settings-ah-at';
+  const ahAtText = document.createElement('span');
+  ahAtText.textContent = `hand over from (ctx %, ${HANDOVER_AT_MIN}–${HANDOVER_AT_MAX})`;
+  const ahAt = document.createElement('input');
+  ahAt.type = 'number';
+  ahAt.min = String(HANDOVER_AT_MIN);
+  ahAt.max = String(HANDOVER_AT_MAX);
+  ahAt.step = '1';
+  let ahAtShown = isHandoverAt(cfg.autoHandoverAt) ? cfg.autoHandoverAt : DEFAULT_HANDOVER_AT;
+  ahAt.value = String(ahAtShown);
+  ahAt.disabled = !ahBox.checked;
+  ahAt.oninput = () => say('');
+  ahBox.onchange = () => {
+    ahAt.disabled = !ahBox.checked;
+    say('');
+  };
+  const ahAtWrap = document.createElement('span');
+  ahAtWrap.className = 'settings-add settings-ah-at-input';
+  ahAtWrap.append(ahAt);
+  ahAtRow.append(ahAtText, ahAtWrap);
+  const ahAtHint = document.createElement('p');
+  ahAtHint.className = 'settings-flag';
+  ahAtHint.textContent =
+    'The ctx % shown on the session’s row. It counts against the point where Claude Code ' +
+    `compacts, not the full 1M. Default ${DEFAULT_HANDOVER_AT}; applies at once.`;
+  ahSec.append(ahCap, ahLine, ahAtRow, ahAtHint);
   body.append(ahSec);
 
   /*
@@ -2948,6 +2979,15 @@ async function openSettings() {
     if (lmPick.value && (lmPick.value !== lmShown || lmFixes)) patch.launchModel = lmPick.value;
     if (haPick.value && haPick.value !== haShown) patch.hibernateAfter = haPick.value;
     if (ahBox.checked !== ahShown) patch.autoHandover = ahBox.checked;
+    if (ahBox.checked && ahAt.value !== String(ahAtShown)) {
+      // Blank, or text the number field could not read, is `''` here.
+      const at = ahAt.value === '' ? null : Number(ahAt.value);
+      if (!isHandoverAt(at)) {
+        say(HANDOVER_AT_RULE, 'err');
+        return;
+      }
+      if (at !== ahAtShown) patch.autoHandoverAt = at;
+    }
     // Only the names that moved: the server merges a delta, so an untouched row is left alone.
     const nickDelta = {};
     for (const a of acInputs) {
@@ -2984,6 +3024,9 @@ async function openSettings() {
       haPick.value = haShown;
       ahShown = out.autoHandover !== false;
       ahBox.checked = ahShown;
+      ahAtShown = isHandoverAt(out.autoHandoverAt) ? out.autoHandoverAt : DEFAULT_HANDOVER_AT;
+      ahAt.value = String(ahAtShown);
+      ahAt.disabled = !ahShown;
       // Re-seat the names from what is on disk now.
       for (const a of acInputs) {
         const back = (out.accounts || []).find((x) => x.uuid === a.uuid);
@@ -2996,7 +3039,8 @@ async function openSettings() {
       const nickSaid = nickMoved ? ' Account tags update in a moment.' : '';
       const modelMoved = out.changed?.includes('launchModel');
       const handMoved = out.changed?.includes('autoHandover');
-      const sleepMoved = out.changed?.includes('hibernateAfter') || handMoved;
+      const handAtMoved = out.changed?.includes('autoHandoverAt');
+      const sleepMoved = out.changed?.includes('hibernateAfter') || handMoved || handAtMoved;
       let sleepSaid = out.changed?.includes('hibernateAfter')
         ? haShown === 'off'
           ? ' Hibernation is off; nothing more will be put to sleep.'
@@ -3004,6 +3048,7 @@ async function openSettings() {
         : '';
       // Rides `sleepSaid`'s slot so the sentence table below needs no new branch.
       if (handMoved) sleepSaid += ` Automatic handover is ${ahShown ? 'on' : 'off'}.`;
+      if (handAtMoved) sleepSaid += ` Handover now starts at ${ahAtShown}%.`;
       say(
         out.restartRequired
           ? `Saved. Takes effect at the next restart (npm run restart-panel) — ${out.restartReason}.` +
@@ -6662,9 +6707,9 @@ function accountInstallBlock() {
 
 /**
  * The handover log as a table (`GET /api/handover-events`, paired by
- * `server/handover-events.js`): one row per attempt, newest first. It opens over the settings
- * box, so its Escape is taken on `window` in the capture phase — before the settings box's own
- * `document` listener — and stopped there, closing this box and not both.
+ * `server/handover-events.js`): one row per handover and per compaction, newest first. It opens
+ * over the settings box, so its Escape is taken on `window` in the capture phase — before the
+ * settings box's own `document` listener — and stopped there, closing this box and not both.
  *
  * Every cell is `textContent`: session names and reasons come off disk.
  */
@@ -6718,20 +6763,10 @@ async function openHandoverEvents() {
   }
   const rows = Array.isArray(out.rows) ? out.rows : [];
   if (!rows.length) {
-    summary.textContent = 'No handovers yet.';
+    summary.textContent = 'No handovers or compactions yet.';
     return;
   }
-  const c = out.counts || {};
-  summary.textContent = [
-    `${c.handovers || 0} handover${c.handovers === 1 ? '' : 's'}`,
-    `${c.done || 0} done`,
-    `${c.failed || 0} failed`,
-    c.pending ? `${c.pending} in progress` : '',
-    c.unknown ? `${c.unknown} no end logged` : '',
-    `${c.compactedFirst || 0} compacted first`,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  summary.textContent = eventCounts(out.counts || {});
 
   // The name the rail draws for a session still on it; the tmux name for one that is gone.
   const live = state.sessions || [];
@@ -6742,19 +6777,12 @@ async function openHandoverEvents() {
     return s?.title || r.session || r.sessionId || '—';
   };
   const pct = (v) => (typeof v === 'number' ? `${v}%` : '—');
-  const outcomeOf = (r) => {
-    if (r.outcome === 'done') return [r.unsettled ? 'done (unsettled)' : 'done', 'is-done'];
-    if (r.outcome === 'failed') return [`failed${r.reason ? ` — ${r.reason}` : ''}`, 'is-failed'];
-    if (r.outcome === 'compacted-first') return [`compacted first${r.afterFailure ? ' (after a failure)' : ''}${r.off ? ' (toggle off)' : ''}`, 'is-compacted'];
-    if (r.outcome === 'pending') return ['in progress, or no end logged', ''];
-    return ['no end logged', ''];
-  };
 
   const table = document.createElement('table');
   table.className = 'handover-events-table';
   const thead = document.createElement('thead');
   const hr = document.createElement('tr');
-  for (const t of ['Time', 'Session', 'Role', 'Team / repo', 'Trigger', 'Before', 'After', 'Outcome']) {
+  for (const t of ['Time', 'Type', 'Session', 'Role', 'Team / repo', 'Trigger', 'Before', 'After', 'Outcome']) {
     const th = document.createElement('th');
     th.textContent = t;
     hr.append(th);
@@ -6764,9 +6792,10 @@ async function openHandoverEvents() {
   for (const r of rows) {
     const tr = document.createElement('tr');
     const when = r.ts ? new Date(r.ts) : null;
-    const [outText, outCls] = outcomeOf(r);
+    const [outText, outCls] = eventOutcome(r);
     const cells = [
       when && !Number.isNaN(when.getTime()) ? when.toLocaleString() : '—',
+      eventType(r),
       nameOf(r),
       r.role || '—',
       r.repo || '—',
@@ -6778,9 +6807,9 @@ async function openHandoverEvents() {
     cells.forEach((text, i) => {
       const td = document.createElement('td');
       td.textContent = text;
-      if (i === 3 && r.task) td.title = r.task;
-      if (i === 7) td.className = `handover-outcome ${outCls}`.trim();
-      if (i === 5 || i === 6) td.className = 'is-num';
+      if (i === 4 && r.task) td.title = r.task;
+      if (i === 8) td.className = `handover-outcome ${outCls}`.trim();
+      if (i === 6 || i === 7) td.className = 'is-num';
       tr.append(td);
     });
     tbody.append(tr);

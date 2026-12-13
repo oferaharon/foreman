@@ -365,9 +365,36 @@ rebroadcast every busy session every two seconds.
 
 **The footer's right-hand slot rotates.** It shows `/rc`, "new task? /clear to save…",
 and *sometimes* effort. Read effort from the transcript (`effort` on every assistant
-record), never by scraping. Model and `ctx:` are stable in the footer and are read there.
+record), never by scraping. Model and `ctx:` are stable in the footer and are read there — `ctx:` as the
+fallback, since a narrow pane cuts it off ([below](#a-cut-off-footer)).
 
 *Guards:* `server/transcript.js` (`effort`) · `server/sessions.js` · `server/tmux.js` (the footer scrape).
+
+## A cut-off footer
+
+**A narrow pane cuts the footer off mid-number, so a row's `ctx` comes from the status-line
+payload and the footer is only the fallback.** Seen live on an 80×23 worker pane with a long
+branch name: `… | Opus 5.5 | ctx: 3…`. That is 3% or 38%, so `CTX_RE` requires the `%` and reads
+it as "don't know" — correct, and it left that worker's percentage blank for good, so automatic
+handover could never arm on it. Long names are what workers have.
+
+The footer's number is not a second measurement. The status-line script prints
+`context_window.used_percentage` from the payload Claude Code pipes to it, and the wrapper posts
+that whole payload to `/status`. `server/context-figures.js` keeps the field per `session_id`, and
+`contextPctOf` hands a row its own id's figure or else the footer's. Three edges:
+
+- **Asked for by the row's current session id, never by pane.** `/clear` changes the id in place,
+  and a pane key would dress the new conversation in the old one's percentage.
+- **A null figure beats the footer.** It means "no reply yet", and the footer may still be showing
+  the conversation before. A `0` with an empty `current_usage` is read the same way: the
+  status-line docs say `current_usage` is null or all zeros after a compaction until the next reply.
+- **No figure at all** (no wrapper on that account, no post since the panel started) is when the
+  footer answers.
+
+The limit: nothing expires a figure. If the wrapper is uninstalled under a running session, the
+row holds the last one posted until `/clear` or a panel restart.
+
+*Guards:* `server/context-figures.js` · `server/sessions.js` (`contextPct`) · `server/tmux.js` (`CTX_RE`) · `test/context-figures.test.js`, `test/fixtures/pane-footer-cut-narrow.txt` (capture-shaped, not a capture).
 
 ## The effort slider
 

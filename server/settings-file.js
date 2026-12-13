@@ -97,6 +97,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { DEFAULT_LAUNCH_MODEL, WORKER_MODELS, isKnownModel, readStoredModel } from './worker-models.js';
+import { DEFAULT_HANDOVER_AT, HANDOVER_AT_RULE, isHandoverAt } from '../web/handover-at.js';
 import { DEFAULT_HIBERNATE, HIBERNATE_CHOICES, isHibernateChoice } from '../web/hibernate-choices.js';
 
 /** What the panel binds when nothing says otherwise. Loopback: a stranger who installs
@@ -285,6 +286,12 @@ export function resolveAutoHandover({ config = {} } = {}) {
   return config?.autoHandover === false ? false : DEFAULT_AUTO_HANDOVER;
 }
 
+/** The `ctx` percentage it starts at (`web/handover-at.js`). Absent or not a whole number in
+ *  range reads as the default, so a hand-edited typo cannot move the line somewhere odd. */
+export function resolveAutoHandoverAt({ config = {} } = {}) {
+  return isHandoverAt(config?.autoHandoverAt) ? config.autoHandoverAt : DEFAULT_HANDOVER_AT;
+}
+
 /** The `allowedOrigins` array, or an empty one. Anything that isn't an array of strings is
  *  dropped here rather than in `origin.js`, which already refuses what it cannot parse. */
 export function allowedOriginsFrom(config = {}) {
@@ -358,9 +365,9 @@ export const EXPOSURE_KEYS = ['bindHost', 'allowedOrigins'];
  *  on, never who can reach the panel. `hibernateAfter` is the same, by the hibernation
  *  plan's rule: a LAN peer can already `/exit` any session with the bin, and this setting
  *  hands it strictly less — idle, eligible sessions only, every one of which can be woken.
- *  `autoHandover` likewise: a LAN peer can already press Handover on any row.
+ *  `autoHandover` and `autoHandoverAt` likewise: a LAN peer can already press Handover on any row.
  *  `accountNicknames` is a label on a tag and decides nothing at all. */
-export const WRITABLE_KEYS = ['bindHost', 'allowedOrigins', 'launchModel', 'hibernateAfter', 'autoHandover', 'accountNicknames'];
+export const WRITABLE_KEYS = ['bindHost', 'allowedOrigins', 'launchModel', 'hibernateAfter', 'autoHandover', 'autoHandoverAt', 'accountNicknames'];
 
 /** The writable keys the running panel reads only once, at boot — a change to one of these
  *  is what a restart notice is for. `launchModel` is not among them: it is read at launch. */
@@ -555,6 +562,15 @@ export function validateConfigPatch(body, { normalizeOrigin } = {}) {
       return { ok: false, status: 400, error: 'autoHandover must be true or false.' };
     }
     patch.autoHandover = body.autoHandover;
+  }
+
+  if ('autoHandoverAt' in body) {
+    if (!isHandoverAt(body.autoHandoverAt)) {
+      const raw = body.autoHandoverAt;
+      const shown = typeof raw === 'string' || typeof raw === 'number' ? JSON.stringify(raw) : typeof raw;
+      return { ok: false, status: 400, error: `autoHandoverAt ${shown} was not saved. ${HANDOVER_AT_RULE}` };
+    }
+    patch.autoHandoverAt = body.autoHandoverAt;
   }
 
   if ('accountNicknames' in body) {

@@ -185,7 +185,8 @@ test('an unknown key is refused rather than written — this is not a general wr
   // `hibernateAfter` joined on 2026-10-29, and is not exposure either (`test/hibernate-loop.test.js`).
   // `accountNicknames` joined on 2026-11-22: a label, not exposure (`test/account-nicknames.test.js`).
   // `autoHandover` joined on 2026-12-08: what a Handover press already does (`test/auto-handover.test.js`).
-  assert.deepEqual(WRITABLE_KEYS, ['bindHost', 'allowedOrigins', 'launchModel', 'hibernateAfter', 'autoHandover', 'accountNicknames']);
+  // `autoHandoverAt` joined on 2026-12-13: the percentage that one starts at, same tests.
+  assert.deepEqual(WRITABLE_KEYS, ['bindHost', 'allowedOrigins', 'launchModel', 'hibernateAfter', 'autoHandover', 'autoHandoverAt', 'accountNicknames']);
 });
 
 test('a body that is not an object is refused', () => {

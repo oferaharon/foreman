@@ -147,6 +147,8 @@ question box is `dialog` + `question`, not `needs-decision`.
   [→](docs/traps/pane-parsers.md#the-rows-and-what-their-title-is--measured-on-v21322)
 - `server/transcript.js` · `server/sessions.js` · `server/tmux.js` — **The footer's right-hand slot rotates.**
   [→](docs/traps/pane-parsers.md#the-footers-rotating-slot)
+- `server/context-figures.js` · `server/sessions.js` · `server/tmux.js` — **A narrow pane cuts the footer off mid-number, so a row's `ctx` comes from the status-line payload…**
+  [→](docs/traps/pane-parsers.md#a-cut-off-footer)
 - `server/effort.js` · `web/app.js` · `test/fixtures/dialog-effort-v296*.txt` — **v2.1.296 put the Ultracode toggle on the track's own line…**
   [→](docs/traps/pane-parsers.md#the-effort-slider)
 - `server/tmux.js` · `server/sessions.js` — **`bypass permissions` is on the mode line but is not a mode.**
@@ -213,6 +215,8 @@ question box is `dialog` + `question`, not `needs-decision`.
   [→](docs/traps/transcript.md#tmux-pane-ids-in-urls)
 - `server/transcript.js` · `server/sessions.js` — **`probe` only samples head and tail.**
   [→](docs/traps/transcript.md#probe-samples-head-and-tail)
+- `server/compactions.js` · `server/auto-handover.js` · `server/handover-events.js` — **A compaction is a `compact_boundary` record in the same file, and a fall in the percentage is not proof of one.**
+  [→](docs/traps/transcript.md#a-compaction-is-a-transcript-record)
 
 ### Launch and relaunch
 
@@ -568,7 +572,7 @@ question box is `dialog` + `question`, not `needs-decision`.
 
 ### One spelling
 
-- `server/launch.js` · `server/logs.js` · `package.json` · `scripts/backup-state.sh` · `server/normalize.js` · `server/outputs.js` · `server/rooms-line.js` · `web/rooms-pane.js` · `mcp/foreman.js` · `web/prefs.js` · `web/group-hue.js` · `web/tokens.css` · `server/room-header.js` · `web/hibernate-choices.js` · `web/mention-all.js` — **Two spellings of one contract agree the day they are written and diverge silently afterwards.**
+- `server/launch.js` · `server/logs.js` · `package.json` · `scripts/backup-state.sh` · `server/normalize.js` · `server/outputs.js` · `server/rooms-line.js` · `web/rooms-pane.js` · `mcp/foreman.js` · `web/prefs.js` · `web/group-hue.js` · `web/tokens.css` · `server/room-header.js` · `web/hibernate-choices.js` · `web/handover-at.js` · `web/mention-all.js` — **Two spellings of one contract agree the day they are written and diverge silently afterwards.**
   [→](docs/traps/one-spelling.md)
 
 ---

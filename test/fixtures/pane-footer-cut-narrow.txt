@@ -1,0 +1,23 @@
+❯ what does the test runner cover?
+
+⏺ The whole of it: every file under test/, run by npm test.
+
+✻ Brewed for 12s
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  alpha (agent/a-branch-name-long-enough-to-run-out-of-its) | Opus 5.5 | ctx: 3…
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+
+
+
+
+
+
+
+
+
+
+

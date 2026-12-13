@@ -2,11 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { settled } from '../web/clear-phase.js';
 import { boxed } from '../web/handover-phase.js';
+import { DEFAULT_HANDOVER_AT } from '../web/handover-at.js';
 
 /*
  * Automatic handover: the panel presses the Handover button itself for a lead or a worker
- * whose footer has reached `ARM_PCT`, before Claude Code's own auto-compact (about 92% on the
- * footer since v2.1.336, when the footer began counting against the auto-compact window).
+ * whose `contextPct` has reached the threshold — `autoHandoverAt`, 80 unless set, 50–90
+ * (`web/handover-at.js`), read every beat — before Claude Code's own auto-compact (about 92% on
+ * the same scale since v2.1.336, when it began counting against the auto-compact window).
  *
  * It is **just another caller of `HandoverRunner#start`**: the prep, the wait for its answer,
  * `/clear` and "welcome back" are the button's own flow, through `sendOrHold`, unchanged.
@@ -20,17 +22,23 @@ import { boxed } from '../web/handover-phase.js';
  *   presses `C-u`). If compaction comes first, it comes first, and that is logged.
  * - **Leads and workers only.** A row whose `team.role` is neither is never touched; bots
  *   are not roster rows at all.
- * - **A missing `contextPct` is "don't know".** Never a number, never zero — a footer drawn
- *   without `ctx:` clears it (`rememberFooter`), and an unknown reading neither arms, disarms
- *   nor fires.
- * - **Not before its first turn.** The footer is remembered per pane, not per conversation, so
- *   after a `/clear` the new session id still wears the old one's percentage. A session id
+ * - **A missing `contextPct` is "don't know".** Never a number, never zero, and an unknown
+ *   reading neither arms, disarms nor fires.
+ * - **Not before its first turn.** The status-line payload's figure is the conversation's own
+ *   (`context-figures.js`), but the footer it falls back to is remembered per pane, so after a
+ *   `/clear` the new session id can still wear the old one's percentage. A session id
  *   neither arms nor fires until it has been seen `working` and then truly idle for
- *   `IDLE_SETTLE_MS`, the footer read after that. It holds for every id the panel has not
+ *   `IDLE_SETTLE_MS`, the percentage read after that. It holds for every id the panel has not
  *   watched — after a handover, a typed `/clear`, a fresh launch, a panel restart.
  * - **Once per conversation.** Keyed by pane, remembered by session id. A fire — whatever its
- *   outcome — spends the conversation; it re-arms only after the footer has read below
- *   `ARM_PCT` and crossed it again. A successful handover is a new session id anyway.
+ *   outcome — spends the conversation; it re-arms only after the reading has fallen below the
+ *   threshold and crossed it again. A successful handover is a new session id anyway.
+ * - **Moving the threshold is not a reading.** Raised past an armed conversation it disarms
+ *   quietly. And it never un-spends one: that takes a reading under the *lowest* threshold in
+ *   force since the fire (`line`), or raising the number and lowering it again would fire a
+ *   second time.
+ * - **A compaction is read off the transcript, never off a fall in the percentage**
+ *   (`compactions.js`), and logged here (`compacted`), so one has exactly one line.
  * - **One fire per beat**, the fullest first, so several leads crossing together are spread
  *   over a few beats rather than started in one burst.
  *
@@ -39,11 +47,6 @@ import { boxed } from '../web/handover-phase.js';
  * line in the panel log — never any message text.
  */
 
-/** Arm from here, on the footer's own percentage (the auto-compact window's share). */
-export const ARM_PCT = 80;
-/** A known reading this many points under the conversation's peak, while armed and with no
- *  handover of ours running, is a compaction — nothing else makes the footer fall that far. */
-export const SHARP_DROP = 25;
 /** How long a true idle must hold before it counts — a turn's end, not a gap between hooks. */
 export const IDLE_SETTLE_MS = 10_000;
 /** How long after "welcome back" the fresh session may take to finish its first turn before
@@ -56,27 +59,32 @@ export const EVENTS_FILE_NAME = 'handover-events.jsonl';
 /** A lead or a worker on a live pane. */
 export const eligible = (s) => Boolean(s?.interactive && s.paneId && (s.team?.role === 'lead' || s.team?.role === 'worker'));
 
-/** The footer's percentage, or `null` for "don't know". */
+/** The row's percentage, or `null` for "don't know". */
 export const knownPct = (s) => (typeof s?.contextPct === 'number' && Number.isFinite(s.contextPct) ? s.contextPct : null);
 
 /** The turn is over, nothing is asking, nothing waits for the pane. */
 export const trulyIdle = (s) => settled(s) && !boxed(s) && !s.queueFrozen;
 
-/** A fresh per-conversation state. */
-export const freshState = (sessionId) => ({ sessionId, sawWorking: false, turnDone: false, armedAt: null, armedPct: null, peakPct: null, spent: false, idleSince: null });
+/** A fresh per-conversation state. `line` is the threshold last seen, or while `spent` the
+ *  lowest one since: what the reading must fall under to re-arm. */
+export const freshState = (sessionId) => ({ sessionId, sawWorking: false, turnDone: false, armedAt: null, armedPct: null, spent: false, line: null, idleSince: null });
 
 /**
  * Fold one beat for one eligible row into its state. Pure; never mutates `state`.
  *
  * @param {object|null} state this pane's state, or `null`
  * @param {object} session the roster row
- * @param {{now: number, running?: boolean, failed?: boolean}} beat `running` — a handover is
- *   in flight on this pane (any trigger); `failed` — its last one ended `failed`
+ * @param {{now: number, threshold?: number, running?: boolean}} beat `threshold` — the
+ *   percentage in force on this beat; `running` — a handover is in flight on this pane (any
+ *   trigger)
  * @returns {{state: object, events: Array<object>, fire: boolean}}
  */
-export function decide(state, session, { now, running = false, failed = false }) {
+export function decide(state, session, { now, threshold = DEFAULT_HANDOVER_AT, running = false }) {
   const events = [];
   let next = state && state.sessionId === session.id ? { ...state } : freshState(session.id);
+
+  // Before anything can return early, so a threshold moved behind an unknown reading counts.
+  next.line = next.spent ? Math.min(next.line ?? threshold, threshold) : threshold;
 
   next.idleSince = trulyIdle(session) ? next.idleSince ?? now : null;
 
@@ -87,33 +95,20 @@ export function decide(state, session, { now, running = false, failed = false })
   const pct = knownPct(session);
   if (!next.turnDone || pct === null) return { state: next, events, fire: false };
 
+  const rearmed = next.spent && pct < next.line;
   if (next.armedAt !== null) {
-    if (pct < ARM_PCT) {
-      if (!running && next.peakPct - pct >= SHARP_DROP) {
-        events.push({
-          event: 'compacted-first',
-          pct,
-          peakPct: next.peakPct,
-          armedSeconds: Math.round((now - next.armedAt) / 1000),
-          ...(next.spent || failed ? { afterFailure: true } : {}),
-        });
-      }
-      next = { ...next, armedAt: null, armedPct: null, peakPct: null, spent: false };
-    } else {
-      next.peakPct = Math.max(next.peakPct ?? pct, pct);
-    }
-  } else if (pct >= ARM_PCT && !next.spent) {
-    next = { ...next, armedAt: now, armedPct: pct, peakPct: pct };
-    events.push({ event: 'armed', pct });
-  } else if (pct < ARM_PCT && next.spent) {
-    next.spent = false;
+    if (pct < threshold) next = { ...next, armedAt: null, armedPct: null };
+  } else if (pct >= threshold && !next.spent) {
+    next = { ...next, armedAt: now, armedPct: pct };
+    events.push({ event: 'armed', pct, threshold });
   }
+  if (rearmed) next = { ...next, spent: false, line: threshold };
 
   const fire = Boolean(
     next.armedAt !== null &&
       !next.spent &&
       !running &&
-      pct >= ARM_PCT &&
+      pct >= threshold &&
       next.idleSince !== null &&
       now - next.idleSince >= IDLE_SETTLE_MS,
   );
@@ -139,7 +134,7 @@ export function eventBase(session, now) {
 /** The `handover:` line in the panel log, after the `pin:` lines' shape. */
 export function eventLine(e) {
   const extra = Object.entries(e)
-    .filter(([k]) => !['ts', 'event', 'session', 'sessionId', 'role', 'repo', 'task', 'model', 'contextPct'].includes(k))
+    .filter(([k]) => !['ts', 'event', 'session', 'sessionId', 'role', 'repo', 'task', 'model', 'contextPct', 'uuid'].includes(k))
     .map(([k, v]) => `${k}=${v}`)
     .join(' ');
   const pct = e.contextPct === null || e.contextPct === undefined ? '?' : `${e.contextPct}%`;
@@ -160,15 +155,17 @@ export class AutoHandover {
    * @param {object} deps
    * @param {{start: Function, get: Function}} deps.runner the `HandoverRunner`
    * @param {() => boolean} deps.enabled the setting, read every beat
+   * @param {() => number} [deps.threshold] the percentage it starts at, read every beat
    * @param {(paneId: string) => Promise<boolean|null>} deps.composerEmpty
    * @param {(event: object) => void} deps.record the JSONL append
    * @param {(line: string) => void} [deps.log]
    * @param {() => boolean} [deps.busy] a relaunch or restore is running — fire nothing
    * @param {() => number} [deps.now]
    */
-  constructor({ runner, enabled, composerEmpty, record, log = () => {}, busy = () => false, now = () => Date.now() }) {
+  constructor({ runner, enabled, threshold = () => DEFAULT_HANDOVER_AT, composerEmpty, record, log = () => {}, busy = () => false, now = () => Date.now() }) {
     this.runner = runner;
     this.enabled = enabled;
+    this.threshold = threshold;
     this.composerEmpty = composerEmpty;
     this.record = record;
     this.log = log;
@@ -193,6 +190,35 @@ export class AutoHandover {
     this.#follow(session, 'manual');
     const st = this.states.get(session.paneId);
     if (st && st.sessionId === session.id) this.states.set(session.paneId, { ...st, spent: true });
+  }
+
+  /** A handover is in flight on this pane, whoever pressed it. */
+  #running(paneId) {
+    const rec = this.runner.get(paneId);
+    return Boolean((rec && rec.phase !== 'failed') || this.tracks.has(paneId));
+  }
+
+  /** Claude Code compacted this conversation by itself (`compactions.js`). `ts` is the
+   *  compaction's own time and `before` the last reading known by then, `null` if none. */
+  compacted(session, { uuid, ts, before }) {
+    const held = this.states.get(session.paneId);
+    const st = held?.sessionId === session.id ? held : null;
+    const running = this.#running(session.paneId);
+    const armed = st && st.armedAt !== null;
+    this.#emit(session, {
+      ts,
+      event: 'compaction',
+      uuid,
+      contextPct: before,
+      ...(armed ? { armedSeconds: Math.max(0, Math.round((Date.parse(ts) - st.armedAt) / 1000)) } : {}),
+      ...(running ? { during: true } : st?.spent || this.runner.get(session.paneId)?.phase === 'failed' ? { afterFailure: true } : {}),
+      ...(this.enabled() ? {} : { off: true }),
+    });
+  }
+
+  /** The first reading after that compaction. */
+  compactedTo(session, { uuid, pct }) {
+    this.#emit(session, { event: 'compaction-after', uuid, pct });
   }
 
   #follow(session, trigger) {
@@ -252,6 +278,7 @@ export class AutoHandover {
     for (const paneId of [...this.states.keys()]) if (!byPane.has(paneId)) this.states.delete(paneId);
 
     const on = Boolean(this.enabled());
+    const threshold = this.threshold();
     const ready = [];
     for (const s of byPane.values()) {
       if (!eligible(s)) {
@@ -259,11 +286,10 @@ export class AutoHandover {
         continue;
       }
       const prev = this.states.get(s.paneId) || null;
-      const rec = this.runner.get(s.paneId);
       const { state, events, fire } = decide(prev, s, {
         now,
-        running: Boolean((rec && rec.phase !== 'failed') || this.tracks.has(s.paneId)),
-        failed: rec?.phase === 'failed',
+        threshold,
+        running: this.#running(s.paneId),
       });
       this.states.set(s.paneId, state);
       for (const e of events) this.#emit(s, on ? e : { ...e, off: true });

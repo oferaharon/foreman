@@ -1079,12 +1079,10 @@ function homeRow(team) {
      * How full this lead's context is — the number that says which one is heading for a
      * `/clear`, on the only screen that shows every team at once.
      *
-     * `null` is a normal reading and not an error. `contextPct` is scraped off the composer
-     * footer, which any box covers completely, so it is absent for exactly as long as a
-     * lead is blocked — the same trap as `model` and `activity`, and they move together
-     * because they are one line. The maintainer's call, taken when it was put to them: it
-     * simply disappears then. The row is not silent while it does, because a blocked lead
-     * is what lights the top dot.
+     * `null` is a normal reading and not an error: nothing has said yet, as before a
+     * conversation's first reply. The server takes `contextPct` from the status-line payload,
+     * or off the composer footer where no payload has arrived. The maintainer's call, taken
+     * when it was put to them: it simply disappears then.
      */
     ctx: Number.isFinite(lead.contextPct) ? Math.round(lead.contextPct) : null,
 

@@ -127,7 +127,9 @@ what the store's `ingest` reads out of the body, not by a filter on the route â€
 endpoint hands the whole payload through unfiltered on purpose, for issue #52. The one
 other field read is `session_id`, as the key to that session's own last window readings
 (the witness above), held in memory only: it never reaches the file or the record the
-roster carries, and `test/rate-limits.test.js` reads the file back to say so.
+roster carries, and `test/rate-limits.test.js` reads the file back to say so. The route's second store,
+`server/context-figures.js`, holds to the same rule: one percentage per `session_id`, in memory
+([pane-parsers#a-cut-off-footer](pane-parsers.md#a-cut-off-footer)).
 
 ## A second config dir's wrapper must read as a wrapper
 
