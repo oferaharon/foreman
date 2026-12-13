@@ -890,12 +890,24 @@ body.row-dragging * { cursor: row-resize !important; }
 .settings-ah-at-input { flex: 0 0 4.5rem; margin-top: 0; }
 .settings-ah-at-input input:disabled { opacity: 1; }
 
-/* The Events table: `.is-wide`'s document width, and the table alone scrolls sideways at a
-   narrow width rather than squeezing nine columns into wrapped stubs. No `hidden` toggles
-   in here, so nothing to lose to a `display` rule. */
+/* The Events table: as wide as its nine columns ask, from `.is-wide`'s document width up to
+   the window less the usual margin. Only the table scrolls — sideways at a narrow width,
+   rather than squeezing into wrapped stubs, and down under a header that stays — so the
+   count line and `close` never leave the box. No `hidden` toggles in here, so nothing to
+   lose to a `display` rule. */
+.modal.is-wide.handover-events {
+  display: flex;
+  flex-direction: column;
+  width: fit-content;
+  min-width: min(44rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
+}
+.handover-events > :not(.handover-events-scroll) { flex: none; }
 .handover-events-count { margin-top: 0; margin-bottom: 0.6rem; color: var(--ink-muted); }
 .handover-events-scroll {
-  overflow-x: auto;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--rule);
   border-radius: 4px;
@@ -919,6 +931,8 @@ body.row-dragging * { cursor: row-resize !important; }
   color: var(--ink-faint);
   background: var(--surface-sunk);
   white-space: nowrap;
+  position: sticky;
+  top: 0;
 }
 .handover-events-table th,
 .handover-events-table td {
@@ -929,6 +943,7 @@ body.row-dragging * { cursor: row-resize !important; }
 .handover-events-table td { white-space: nowrap; }
 .handover-events-table tbody tr:last-child td { border-bottom: none; }
 .handover-events-table .is-num { text-align: right; font-variant-numeric: tabular-nums; }
+.handover-events-table .handover-session { white-space: normal; min-width: 12rem; }
 .handover-events-table .handover-outcome { white-space: normal; min-width: 12rem; }
 .handover-outcome.is-done { color: var(--idle); }
 .handover-outcome.is-failed { color: var(--decision); }
