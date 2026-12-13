@@ -891,7 +891,7 @@ body.row-dragging * { cursor: row-resize !important; }
 .settings-ah-at-input input:disabled { opacity: 1; }
 
 /* The Events table: `.is-wide`'s document width, and the table alone scrolls sideways at a
-   narrow width rather than squeezing eight columns into wrapped stubs. No `hidden` toggles
+   narrow width rather than squeezing nine columns into wrapped stubs. No `hidden` toggles
    in here, so nothing to lose to a `display` rule. */
 .handover-events-count { margin-top: 0; margin-bottom: 0.6rem; color: var(--ink-muted); }
 .handover-events-scroll {

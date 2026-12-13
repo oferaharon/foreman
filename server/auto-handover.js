@@ -34,9 +34,11 @@ import { DEFAULT_HANDOVER_AT } from '../web/handover-at.js';
  *   outcome — spends the conversation; it re-arms only after the reading has fallen below the
  *   threshold and crossed it again. A successful handover is a new session id anyway.
  * - **Moving the threshold is not a reading.** Raised past an armed conversation it disarms
- *   quietly: `compacted-first` needs the percentage itself to have dropped. And it never
- *   un-spends one: that takes a reading under the *lowest* threshold in force since the fire
- *   (`line`), or raising the number and lowering it again would fire a second time.
+ *   quietly. And it never un-spends one: that takes a reading under the *lowest* threshold in
+ *   force since the fire (`line`), or raising the number and lowering it again would fire a
+ *   second time.
+ * - **A compaction is read off the transcript, never off a fall in the percentage**
+ *   (`compactions.js`), and logged here (`compacted`), so one has exactly one line.
  * - **One fire per beat**, the fullest first, so several leads crossing together are spread
  *   over a few beats rather than started in one burst.
  *
@@ -45,9 +47,6 @@ import { DEFAULT_HANDOVER_AT } from '../web/handover-at.js';
  * line in the panel log — never any message text.
  */
 
-/** A known reading this many points under the conversation's peak, while armed and with no
- *  handover of ours running, is a compaction — nothing else makes the footer fall that far. */
-export const SHARP_DROP = 25;
 /** How long a true idle must hold before it counts — a turn's end, not a gap between hooks. */
 export const IDLE_SETTLE_MS = 10_000;
 /** How long after "welcome back" the fresh session may take to finish its first turn before
@@ -68,19 +67,19 @@ export const trulyIdle = (s) => settled(s) && !boxed(s) && !s.queueFrozen;
 
 /** A fresh per-conversation state. `line` is the threshold last seen, or while `spent` the
  *  lowest one since: what the reading must fall under to re-arm. */
-export const freshState = (sessionId) => ({ sessionId, sawWorking: false, turnDone: false, armedAt: null, armedPct: null, peakPct: null, spent: false, line: null, idleSince: null });
+export const freshState = (sessionId) => ({ sessionId, sawWorking: false, turnDone: false, armedAt: null, armedPct: null, spent: false, line: null, idleSince: null });
 
 /**
  * Fold one beat for one eligible row into its state. Pure; never mutates `state`.
  *
  * @param {object|null} state this pane's state, or `null`
  * @param {object} session the roster row
- * @param {{now: number, threshold?: number, running?: boolean, failed?: boolean}} beat
- *   `threshold` — the percentage in force on this beat; `running` — a handover is in flight on
- *   this pane (any trigger); `failed` — its last one ended `failed`
+ * @param {{now: number, threshold?: number, running?: boolean}} beat `threshold` — the
+ *   percentage in force on this beat; `running` — a handover is in flight on this pane (any
+ *   trigger)
  * @returns {{state: object, events: Array<object>, fire: boolean}}
  */
-export function decide(state, session, { now, threshold = DEFAULT_HANDOVER_AT, running = false, failed = false }) {
+export function decide(state, session, { now, threshold = DEFAULT_HANDOVER_AT, running = false }) {
   const events = [];
   let next = state && state.sessionId === session.id ? { ...state } : freshState(session.id);
 
@@ -98,21 +97,9 @@ export function decide(state, session, { now, threshold = DEFAULT_HANDOVER_AT, r
 
   const rearmed = next.spent && pct < next.line;
   if (next.armedAt !== null) {
-    // Asked of the drop alone: at a low threshold a compaction can land still over the line.
-    const compacted = !running && next.peakPct - pct >= SHARP_DROP;
-    if (compacted) {
-      events.push({
-        event: 'compacted-first',
-        pct,
-        peakPct: next.peakPct,
-        armedSeconds: Math.round((now - next.armedAt) / 1000),
-        ...(next.spent || failed ? { afterFailure: true } : {}),
-      });
-    }
-    if (compacted || pct < threshold) next = { ...next, armedAt: null, armedPct: null, peakPct: null };
-    else next.peakPct = Math.max(next.peakPct ?? pct, pct);
+    if (pct < threshold) next = { ...next, armedAt: null, armedPct: null };
   } else if (pct >= threshold && !next.spent) {
-    next = { ...next, armedAt: now, armedPct: pct, peakPct: pct };
+    next = { ...next, armedAt: now, armedPct: pct };
     events.push({ event: 'armed', pct, threshold });
   }
   if (rearmed) next = { ...next, spent: false, line: threshold };
@@ -147,7 +134,7 @@ export function eventBase(session, now) {
 /** The `handover:` line in the panel log, after the `pin:` lines' shape. */
 export function eventLine(e) {
   const extra = Object.entries(e)
-    .filter(([k]) => !['ts', 'event', 'session', 'sessionId', 'role', 'repo', 'task', 'model', 'contextPct'].includes(k))
+    .filter(([k]) => !['ts', 'event', 'session', 'sessionId', 'role', 'repo', 'task', 'model', 'contextPct', 'uuid'].includes(k))
     .map(([k, v]) => `${k}=${v}`)
     .join(' ');
   const pct = e.contextPct === null || e.contextPct === undefined ? '?' : `${e.contextPct}%`;
@@ -203,6 +190,35 @@ export class AutoHandover {
     this.#follow(session, 'manual');
     const st = this.states.get(session.paneId);
     if (st && st.sessionId === session.id) this.states.set(session.paneId, { ...st, spent: true });
+  }
+
+  /** A handover is in flight on this pane, whoever pressed it. */
+  #running(paneId) {
+    const rec = this.runner.get(paneId);
+    return Boolean((rec && rec.phase !== 'failed') || this.tracks.has(paneId));
+  }
+
+  /** Claude Code compacted this conversation by itself (`compactions.js`). `ts` is the
+   *  compaction's own time and `before` the last reading known by then, `null` if none. */
+  compacted(session, { uuid, ts, before }) {
+    const held = this.states.get(session.paneId);
+    const st = held?.sessionId === session.id ? held : null;
+    const running = this.#running(session.paneId);
+    const armed = st && st.armedAt !== null;
+    this.#emit(session, {
+      ts,
+      event: 'compaction',
+      uuid,
+      contextPct: before,
+      ...(armed ? { armedSeconds: Math.max(0, Math.round((Date.parse(ts) - st.armedAt) / 1000)) } : {}),
+      ...(running ? { during: true } : st?.spent || this.runner.get(session.paneId)?.phase === 'failed' ? { afterFailure: true } : {}),
+      ...(this.enabled() ? {} : { off: true }),
+    });
+  }
+
+  /** The first reading after that compaction. */
+  compactedTo(session, { uuid, pct }) {
+    this.#emit(session, { event: 'compaction-after', uuid, pct });
   }
 
   #follow(session, trigger) {
@@ -270,12 +286,10 @@ export class AutoHandover {
         continue;
       }
       const prev = this.states.get(s.paneId) || null;
-      const rec = this.runner.get(s.paneId);
       const { state, events, fire } = decide(prev, s, {
         now,
         threshold,
-        running: Boolean((rec && rec.phase !== 'failed') || this.tracks.has(s.paneId)),
-        failed: rec?.phase === 'failed',
+        running: this.#running(s.paneId),
       });
       this.states.set(s.paneId, state);
       for (const e of events) this.#emit(s, on ? e : { ...e, off: true });

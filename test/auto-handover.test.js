@@ -115,16 +115,10 @@ test('a spent conversation does not re-fire until the reading drops under 80 and
   assert.deepEqual(again.events.map((e) => e.event), ['armed']);
 });
 
-test('a sharp drop while armed and nothing of ours running is compacted-first; a new id starts fresh', () => {
+test('a fall under the threshold disarms without calling it a compaction; a new id starts fresh', () => {
   const beats = walk([row({ contextPct: 85, status: 'working' }), row({ contextPct: 91, status: 'working' }), row({ contextPct: 6, status: 'working' })]);
-  const e = beats[2].events[0];
-  assert.equal(e.event, 'compacted-first');
-  assert.equal(e.pct, 6);
-  assert.equal(e.peakPct, 91);
+  assert.deepEqual(beats[2].events, [], 'the transcript says what a compaction is, not the percentage');
   assert.equal(beats[2].state.armedAt, null);
-  // The same drop while our handover runs is ours, not a compaction.
-  const ours = walk([row({ contextPct: 85 }), row({ contextPct: 6 })], { running: true });
-  assert.deepEqual(ours[1].events, []);
   // A /clear is a new conversation id: a fresh state, nothing carried.
   const n = decide(beats[1].state, row({ id: 'sess-b', contextPct: 4 }), { now: T0 + 9000 });
   assert.equal(n.state.sessionId, 'sess-b');
@@ -313,13 +307,41 @@ test('it arms at a custom threshold, and the armed event says which', () => {
   assert.deepEqual(at(80).events, [{ event: 'armed', pct: 80, threshold: 80 }]);
 });
 
-test('a compaction that lands still over a low threshold is logged, then armed afresh', () => {
-  const beat = (state, pct, i) => decide(state, row({ contextPct: pct, status: 'working' }), { now: T0 + i * 2000, threshold: 50 });
-  const a = beat(turned(), 90, 0);
-  const b = beat(a.state, 55, 1);
-  assert.deepEqual(b.events.map((e) => [e.event, e.pct, e.peakPct]), [['compacted-first', 55, 90]]);
-  assert.equal(b.fire, false);
-  assert.deepEqual(beat(b.state, 55, 2).events.map((e) => e.event), ['armed']);
+test('a compaction is logged once with what it interrupted, and whether handover was off', async () => {
+  const ts = new Date(T0 + 60_000).toISOString();
+  const c = { uuid: 'u1', ts, before: 91 };
+
+  // Never armed: inside its first long turn.
+  const first = bench();
+  first.auto.compacted(row({ contextPct: null }), { ...c, before: null });
+  assert.deepEqual(
+    first.events.map((e) => [e.event, e.ts, e.uuid, e.contextPct, 'off' in e, 'during' in e, 'afterFailure' in e, 'armedSeconds' in e]),
+    [['compaction', ts, 'u1', null, false, false, false, false]],
+  );
+
+  const off = bench({ on: false });
+  off.auto.compacted(row(), c);
+  assert.equal(off.events[0].off, true);
+  assert.equal(off.events[0].contextPct, 91);
+
+  // Armed, then the percentage falls: one line for it, not two.
+  const armed = bench();
+  await armed.warm(row());
+  await armed.auto.tick([row({ contextPct: 91, status: 'working' })]);
+  armed.auto.compacted(row({ contextPct: 91, status: 'working' }), c);
+  await armed.auto.tick([row({ contextPct: 6, status: 'working' })]);
+  armed.auto.compactedTo(row({ contextPct: 6 }), { uuid: 'u1', pct: 6 });
+  assert.deepEqual(armed.events.map((e) => e.event), ['armed', 'compaction', 'compaction-after']);
+  assert.ok(armed.events[1].armedSeconds >= 0);
+
+  const during = bench();
+  during.recs.set('%7', { phase: 'asking' });
+  during.auto.compacted(row(), c);
+  assert.equal(during.events[0].during, true);
+  const failed = bench();
+  failed.recs.set('%7', { phase: 'failed', error: 'x' });
+  failed.auto.compacted(row(), c);
+  assert.equal(failed.events[0].afterFailure, true);
 });
 
 test('the threshold is read every beat: raised past an armed session it disarms quietly, lowered it arms', async () => {
@@ -332,7 +354,7 @@ test('the threshold is read every beat: raised past an armed session it disarms 
   await c.auto.tick([row({ contextPct: 84 })]);
   c.advance(IDLE_SETTLE_MS + 1);
   await c.auto.tick([row({ contextPct: 84 })]);
-  assert.deepEqual(c.events.map((e) => e.event), ['armed'], 'no compaction was logged');
+  assert.deepEqual(c.events.map((e) => e.event), ['armed'], 'nothing else was logged');
   assert.deepEqual(c.started, [], 'under the new line, so it does not fire');
   c.setAt(70);
   await c.auto.tick([row({ contextPct: 84 })]);

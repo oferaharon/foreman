@@ -223,3 +223,24 @@ of the window, so unread is *accumulated* across polls rather than recomputed. D
 "simplify" that back.
 
 *Guards:* `server/transcript.js` (`probe`) · `server/sessions.js`.
+
+## A compaction is a transcript record
+
+**A compaction is a `compact_boundary` record in the same file, and a fall in the percentage is
+not proof of one.** The handover log used to infer it: 25 points under the peak while armed. That
+missed every compaction of a session that was never armed — above all a worker compacting inside
+its first long turn — and it would have counted a manual `/compact` or a rewind.
+
+MEASURED over 21 of them on v2.1.334–346, all `auto`: `type: "system"`,
+`subtype: "compact_boundary"`, a `uuid`, a `timestamp`, and `compactMetadata.trigger` beside
+`preTokens` and `postTokens`. The `sessionId` is the file's own every time, since compaction keeps
+the conversation, and no `uuid` appeared in two files. One line is 2–35 KB. No manual one was in
+the sample; the watcher takes `auto` and nothing else.
+
+It can land anywhere in a file of megabytes, so `probe`'s two windows are no place to look.
+`server/compactions.js` keeps a byte offset per session and reads only what was appended. A
+session with no offset starts at the end of its file, which is what stops a backfill. Offsets are
+saved every 30 seconds rather than every beat, so a crash re-reads a little, and the `uuid`s in the
+log are what stop the second row.
+
+*Guards:* `server/compactions.js` · `server/auto-handover.js` (`compacted`) · `server/handover-events.js` · `test/compactions.test.js`.

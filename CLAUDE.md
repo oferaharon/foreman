@@ -215,6 +215,8 @@ question box is `dialog` + `question`, not `needs-decision`.
   [→](docs/traps/transcript.md#tmux-pane-ids-in-urls)
 - `server/transcript.js` · `server/sessions.js` — **`probe` only samples head and tail.**
   [→](docs/traps/transcript.md#probe-samples-head-and-tail)
+- `server/compactions.js` · `server/auto-handover.js` · `server/handover-events.js` — **A compaction is a `compact_boundary` record in the same file, and a fall in the percentage is not proof of one.**
+  [→](docs/traps/transcript.md#a-compaction-is-a-transcript-record)
 
 ### Launch and relaunch
 

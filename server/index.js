@@ -157,7 +157,8 @@ import { Observer, isPeerPrompt, participant } from './observe.js';
 import { readTail } from './transcript.js';
 import { HandoverRunner } from './handover.js';
 import { AutoHandover, appendEvent, EVENTS_FILE_NAME } from './auto-handover.js';
-import { handoverEventsReply } from './handover-events.js';
+import { handoverEventsReply, readHandoverEvents } from './handover-events.js';
+import { CompactionWatch } from './compactions.js';
 import { HibernateStore, HIBERNATE_CHOICES } from './hibernate.js';
 import { Hibernator } from './hibernate-loop.js';
 import { asleepItems, drawnPinnedNames, sleeperAnchors } from '../web/asleep.js';
@@ -820,10 +821,21 @@ const autoHandover = new AutoHandover({
   log: (line) => console.log(line),
   busy: () => relaunching || restoring,
 });
+/*
+ * Every automatic compaction of a lead or a worker, into the same log (`compactions.js`). Its
+ * beat runs before the trigger's, so a compaction is logged against the state it interrupted.
+ */
+const compactions = new CompactionWatch({
+  onCompaction: (session, c) => autoHandover.compacted(session, c),
+  onAfter: (session, c) => autoHandover.compactedTo(session, c),
+});
+compactions.seed(readHandoverEvents(path.join(STATE_DIR, EVENTS_FILE_NAME)));
 registry.on('tick', (sessions) => {
   handovers
     .tick(sessions)
     .catch((err) => console.error('[handover]', err.message))
+    .then(() => compactions.tick(sessions))
+    .catch((err) => console.error('[handover] compactions:', err.message))
     .then(() => autoHandover.tick(sessions))
     .catch((err) => console.error('[handover] auto:', err.message));
 });
@@ -7253,7 +7265,7 @@ process.on('SIGTERM', () => {
   // sweep firing into a process that is on its way out would read transcripts nobody is
   // going to be told about.
   clearInterval(sharedSweep);
-  for (const store of [queue, tasks, pins, rateLimits, groups, readState, snapshot, rooms, bots, hibernation]) {
+  for (const store of [queue, tasks, pins, rateLimits, groups, readState, snapshot, rooms, bots, hibernation, compactions]) {
     try {
       store.flush();
     } catch {

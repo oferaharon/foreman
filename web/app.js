@@ -125,8 +125,10 @@ import {
   waitingText,
   wokenSession,
 } from './asleep.js';
-// The idle times the settings picker offers — the one spelling, shared with the validator.
+// How a row of the Events table reads, and the handover percentage's default and range.
+import { eventCounts, eventOutcome, eventType } from './handover-events-view.js';
 import { DEFAULT_HANDOVER_AT, HANDOVER_AT_MAX, HANDOVER_AT_MIN, HANDOVER_AT_RULE, isHandoverAt } from './handover-at.js';
+// The idle times the settings picker offers — the one spelling, shared with the validator.
 import { DEFAULT_HIBERNATE, HIBERNATE_CHOICES, hibernateLabel } from './hibernate-choices.js';
 // ^ when a folder heading is furniture, and how the row's title splits into the path it
 // sits on and the leaf that names it. The eleventh pure module under `web/`, and both
@@ -2633,7 +2635,7 @@ async function openSettings() {
   ahEvents.type = 'button';
   ahEvents.className = 'ghost-btn settings-ah-events';
   ahEvents.textContent = 'Events';
-  ahEvents.title = 'Every handover so far, from handover-events.jsonl';
+  ahEvents.title = 'Every handover and compaction so far, from handover-events.jsonl';
   ahEvents.onclick = () => openHandoverEvents();
   ahLine.append(ahWrap, ahEvents);
   // The percentage it starts at: default and range from the one spelling (`handover-at.js`)
@@ -6705,9 +6707,9 @@ function accountInstallBlock() {
 
 /**
  * The handover log as a table (`GET /api/handover-events`, paired by
- * `server/handover-events.js`): one row per attempt, newest first. It opens over the settings
- * box, so its Escape is taken on `window` in the capture phase — before the settings box's own
- * `document` listener — and stopped there, closing this box and not both.
+ * `server/handover-events.js`): one row per handover and per compaction, newest first. It opens
+ * over the settings box, so its Escape is taken on `window` in the capture phase — before the
+ * settings box's own `document` listener — and stopped there, closing this box and not both.
  *
  * Every cell is `textContent`: session names and reasons come off disk.
  */
@@ -6761,20 +6763,10 @@ async function openHandoverEvents() {
   }
   const rows = Array.isArray(out.rows) ? out.rows : [];
   if (!rows.length) {
-    summary.textContent = 'No handovers yet.';
+    summary.textContent = 'No handovers or compactions yet.';
     return;
   }
-  const c = out.counts || {};
-  summary.textContent = [
-    `${c.handovers || 0} handover${c.handovers === 1 ? '' : 's'}`,
-    `${c.done || 0} done`,
-    `${c.failed || 0} failed`,
-    c.pending ? `${c.pending} in progress` : '',
-    c.unknown ? `${c.unknown} no end logged` : '',
-    `${c.compactedFirst || 0} compacted first`,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  summary.textContent = eventCounts(out.counts || {});
 
   // The name the rail draws for a session still on it; the tmux name for one that is gone.
   const live = state.sessions || [];
@@ -6785,19 +6777,12 @@ async function openHandoverEvents() {
     return s?.title || r.session || r.sessionId || '—';
   };
   const pct = (v) => (typeof v === 'number' ? `${v}%` : '—');
-  const outcomeOf = (r) => {
-    if (r.outcome === 'done') return [r.unsettled ? 'done (unsettled)' : 'done', 'is-done'];
-    if (r.outcome === 'failed') return [`failed${r.reason ? ` — ${r.reason}` : ''}`, 'is-failed'];
-    if (r.outcome === 'compacted-first') return [`compacted first${r.afterFailure ? ' (after a failure)' : ''}${r.off ? ' (toggle off)' : ''}`, 'is-compacted'];
-    if (r.outcome === 'pending') return ['in progress, or no end logged', ''];
-    return ['no end logged', ''];
-  };
 
   const table = document.createElement('table');
   table.className = 'handover-events-table';
   const thead = document.createElement('thead');
   const hr = document.createElement('tr');
-  for (const t of ['Time', 'Session', 'Role', 'Team / repo', 'Trigger', 'Before', 'After', 'Outcome']) {
+  for (const t of ['Time', 'Type', 'Session', 'Role', 'Team / repo', 'Trigger', 'Before', 'After', 'Outcome']) {
     const th = document.createElement('th');
     th.textContent = t;
     hr.append(th);
@@ -6807,9 +6792,10 @@ async function openHandoverEvents() {
   for (const r of rows) {
     const tr = document.createElement('tr');
     const when = r.ts ? new Date(r.ts) : null;
-    const [outText, outCls] = outcomeOf(r);
+    const [outText, outCls] = eventOutcome(r);
     const cells = [
       when && !Number.isNaN(when.getTime()) ? when.toLocaleString() : '—',
+      eventType(r),
       nameOf(r),
       r.role || '—',
       r.repo || '—',
@@ -6821,9 +6807,9 @@ async function openHandoverEvents() {
     cells.forEach((text, i) => {
       const td = document.createElement('td');
       td.textContent = text;
-      if (i === 3 && r.task) td.title = r.task;
-      if (i === 7) td.className = `handover-outcome ${outCls}`.trim();
-      if (i === 5 || i === 6) td.className = 'is-num';
+      if (i === 4 && r.task) td.title = r.task;
+      if (i === 8) td.className = `handover-outcome ${outCls}`.trim();
+      if (i === 6 || i === 7) td.className = 'is-num';
       tr.append(td);
     });
     tbody.append(tr);
