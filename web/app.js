@@ -156,7 +156,7 @@ import { tagChip, tagMenu } from './task-tag-chip.js';
 // Where a dragged pinned row lands, and which block the pointer is over — the two rules in
 // the pinned group's drag that render perfectly while wrong (`pinGrip`, `renderRail`).
 import { byPinOrder, movedPinOrder, pinDropIndex } from './pin-order.js';
-import { driftRows, snapshotPrimary } from './snapshot-drift.js';
+import { asleepNote, driftRows, restorePlan, snapshotPrimary, stepWord } from './snapshot-drift.js';
 // ^ the snapshot box's drift as named rows, each with its folder. The server sends names
 // only; the folders come from the saved entries and the live roster.
 // The briefs modal's two rules: which of the four tabs is a function of a repository, and
@@ -3319,7 +3319,7 @@ async function openSnapshot() {
     hint.className = 'field-hint';
     hint.textContent =
       'Sessions come back fresh — same folders, same names, same groups, no history. ' +
-      'Anything already running is left alone.';
+      'Anything already running or asleep is left alone.';
     bench.sec.append(hint);
 
     const relaunchBtn = button('relaunch all…');
@@ -3513,15 +3513,16 @@ async function openSnapshot() {
     row.replaceChildren();
     say('');
 
-    const live = new Set(snap.live || []);
+    // Sleepers come off the roster frame, which is what the rail is drawn from. The server
+    // skips them in a restore, so they are neither counted nor offered as sessions to start.
+    const plan = restorePlan(snap.sessions, { live: snap.live, asleep: state.asleep });
     const rows = new Map();
 
     const list = document.createElement('div');
     list.className = 'snap-list';
-    for (const entry of snap.sessions) {
+    for (const { entry, state: will } of plan.rows) {
       const r = document.createElement('div');
-      const already = entry.tmuxSession && live.has(entry.tmuxSession);
-      r.className = `snap-row${already ? ' is-skipped' : ''}`;
+      r.className = `snap-row${will === 'start' ? '' : ' is-skipped'}`;
 
       const name = document.createElement('span');
       name.className = 'snap-name';
@@ -3534,7 +3535,7 @@ async function openSnapshot() {
 
       const st = document.createElement('span');
       st.className = 'snap-state';
-      st.textContent = already ? 'already running' : '';
+      st.textContent = will === 'live' ? 'already running' : will === 'asleep' ? 'asleep' : '';
 
       r.append(name, where, st);
       list.append(r);
@@ -3542,28 +3543,33 @@ async function openSnapshot() {
     }
     body.append(list);
 
-    const toStart = snap.sessions.filter((e) => !(e.tmuxSession && live.has(e.tmuxSession)));
+    const asleepLine = asleepNote(plan.asleep, awakeOnly.on);
+    if (asleepLine) {
+      const p = document.createElement('p');
+      p.className = 'field-hint';
+      p.textContent = asleepLine;
+      body.append(p);
+    }
 
     const termCap = document.createElement('label');
     termCap.className = 'field-check';
     const term = document.createElement('input');
     term.type = 'checkbox';
-    term.checked = true;
+    term.checked = false;
     termCap.append(term, document.createTextNode('Open a Terminal window for each'));
-    body.append(termCap);
 
     const termHint = document.createElement('p');
     termHint.className = 'field-hint';
     termHint.textContent =
-      `${toStart.length} window${toStart.length === 1 ? '' : 's'}. Unticked, they run in tmux only — ` +
-      'nothing to attach to if one comes up in a state the panel can’t read.';
-    body.append(termHint);
+      'Left unticked, sessions run in tmux only; open a Terminal on any of them later from its ' +
+      `header button. Ticked, this opens ${plan.start} window${plan.start === 1 ? '' : 's'}.`;
+    if (plan.start) body.append(termCap, termHint);
 
     const backBtn = button('back');
     backBtn.onclick = summary;
 
-    const go = button(`start ${toStart.length} session${toStart.length === 1 ? '' : 's'}`, true);
-    go.disabled = !toStart.length;
+    const go = button(plan.start ? `start ${plan.start} session${plan.start === 1 ? '' : 's'}` : 'nothing to start', true);
+    go.disabled = !plan.start;
     go.onclick = async () => {
       go.disabled = true;
       backBtn.disabled = true;
@@ -3575,9 +3581,8 @@ async function openSnapshot() {
         const hit = rows.get(step.folder + ' ' + (step.slug ?? ''));
         if (!hit) return;
         hit.row.className = `snap-row is-${step.state}`;
-        hit.state.textContent =
-          step.state === 'started' ? 'started' : step.state === 'skipped' ? 'already running' : 'failed';
-        if (step.error) hit.state.title = step.error;
+        hit.state.textContent = stepWord(step);
+        if (step.error || step.reason) hit.state.title = step.error || step.reason;
       };
 
       try {
