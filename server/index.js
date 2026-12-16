@@ -38,13 +38,12 @@ import { parsePlanPrompt, approvalKeys } from './plan.js';
 import {
   parseModelDialog,
   parseModelConfirm,
-  modelDialogOpen,
-  modelConfirmOpen,
   confirmNames,
   stepToward,
   footerModelName,
 } from './model.js';
 import { parseEffortDialog, nudgeToward, commitKey } from './effort.js';
+import { afterCommit, closeOwnBox, holdsOwnBox, inTurn, readOwnBox } from './own-box.js';
 import { MessageQueue } from './queue.js';
 import { flushQueues as flushQueuesWith, interruptPane } from './queue-flush.js';
 import { PaneLock } from './claim.js';
@@ -4691,28 +4690,30 @@ const MODEL_STEPS = 24;
 const MODEL_STEP_MS = 180;
 
 /**
- * Escape out of whatever half of `/model` is on screen, and check it worked.
+ * Answer a `/model` or `/effort` request that did not work, having closed the box first.
  *
- * One press is not an exit: from the `Switch model?` confirmation `Esc` goes back to the
- * picker, and only the next one reaches the composer. Verified in a scratch session — it
- * ends on `Kept model as Fable 5`, nothing committed.
- *
- * **What it asks is the witness, not the parser**, and that distinction is the whole of
- * this feature's second half. Written against `parseModelDialog` — as it was — a box the
- * panel could not *read* was a box it decided was not there: this returned `true` having
- * pressed nothing, `/model/cancel` reported success, and the session stayed blocked behind
- * a picker only the terminal could dismiss. Getting out must not depend on understanding
- * what you are getting out of. See `modelDialogOpen` in `model.js`.
+ * Every failure past the point where the box is up goes through here, so there is no way out
+ * of these endpoints that leaves the session blocked without saying so. See `own-box.js` for
+ * why the closing never asks whether the box could be read.
  */
-async function closeModelDialog(paneId) {
-  const stillUp = (text) => modelDialogOpen(text) || modelConfirmOpen(text);
-  for (let i = 0; i < 4; i += 1) {
-    if (!stillUp(await capturePane(paneId, 40))) return true;
-    await sendKeys(paneId, 'Escape').catch(() => {});
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  return !stillUp(await capturePane(paneId, 40));
+async function failOwnBox(res, paneId, kind, status, error) {
+  const closed = await closeOwnBox(paneId, kind).catch(() => false);
+  registry.refresh().catch(() => {});
+  return res.status(status).json({
+    error: `${error} ${closed ? 'Nothing is left open in the terminal.' : 'The box is still open: press Esc in the terminal.'}`,
+  });
 }
+
+/** What to say when the box a command opens could not be read. `got` is `readOwnBox`'s. */
+const unreadableBox = (what, got) =>
+  !got.came
+    ? `${what} did not come up.`
+    : got.closed
+      ? `${what} came up in a shape the panel could not read, so it has been closed and nothing was changed. Use the terminal for this one.`
+      : `${what} came up in a shape the panel could neither read nor close. Press Esc in the terminal.`;
+
+/** Where the cursor is. `Infinity` on the unnumbered `More models` row, below every number. */
+const modelCursor = (dialog) => (dialog.cursorOnMore ? Infinity : dialog.cursorIndex);
 
 /**
  * Walk the cursor round the window until every row of the list has been seen.
@@ -4745,8 +4746,9 @@ async function readWholeModelList(paneId, first) {
   if (!first.partial) return first;
 
   const seen = new Map(first.options.map((o) => [o.index, o]));
-  const home = first.cursorIndex;
+  const home = modelCursor(first);
   let at = home;
+  let lap = false;
 
   for (let i = 0; i < MODEL_STEPS; i += 1) {
     await sendKeys(paneId, 'Down');
@@ -4754,7 +4756,7 @@ async function readWholeModelList(paneId, first) {
     const next = parseModelDialog(await capturePane(paneId, 40));
     if (!next) break; // stop rather than press on into a screen we stopped understanding
     for (const o of next.options) if (!seen.has(o.index)) seen.set(o.index, o);
-    const moved = next.cursorIndex;
+    const moved = modelCursor(next);
     // A press that does not move the cursor is the end of a list that does not wrap.
     //
     // This is the stall test, and it is deliberately about the *cursor* rather than about
@@ -4767,7 +4769,10 @@ async function readWholeModelList(paneId, first) {
     // driving the endpoint from a row the walk happened to start below.
     if (moved == null || moved === at) break;
     at = moved;
-    if (at === home) break; // all the way round
+    if (at === home) {
+      lap = true; // all the way round
+      break;
+    }
   }
 
   // Back to where it was found. Bounded and re-read, like every other step here.
@@ -4778,7 +4783,7 @@ async function readWholeModelList(paneId, first) {
     await new Promise((r) => setTimeout(r, MODEL_STEP_MS));
     const now = parseModelDialog(await capturePane(paneId, 40));
     if (!now) break;
-    at = now.cursorIndex;
+    at = modelCursor(now);
   }
 
   const options = [...seen.values()]
@@ -4787,12 +4792,14 @@ async function readWholeModelList(paneId, first) {
   return {
     ...first,
     options,
-    cursorIndex: at,
+    cursorIndex: Number.isFinite(at) ? at : null,
+    cursorOnMore: at === Infinity,
     currentIndex: options.find((o) => o.current)?.index ?? null,
     total: options.length,
-    // Honest rather than optimistic: if the box claimed more rows than the walk ever saw,
-    // this is still a partial menu and the client should know it is drawing one.
-    partial: options.length < (first.total ?? options.length),
+    // Honest rather than optimistic: a walk that never came home, over a box that claimed
+    // more rows than it saw, is still a partial menu and the client should know it is
+    // drawing one. A completed lap saw them all; v2.1.350's count includes `More models`.
+    partial: !lap && options.length < (first.total ?? options.length),
   };
 }
 
@@ -4800,56 +4807,70 @@ async function readWholeModelList(paneId, first) {
 app.post('/api/sessions/:id/model/open', async (req, res) => {
   const session = registry.get(req.params.id);
   if (!session?.paneId) return res.status(404).json({ error: 'Unknown or read-only session.' });
+  await inTurn(session.paneId, () => openModelPicker(session.paneId, res)).catch(async (err) => {
+    if (!res.headersSent) await failOwnBox(res, session.paneId, 'model', 500, err.message);
+  });
+});
 
-  const before = await readPaneState(session.paneId);
+async function openModelPicker(paneId, res) {
+  const before = await readPaneState(paneId);
   if (before.prompt || before.plan || before.question || before.state === 'needs-decision') {
     return res.status(409).json({ error: 'Answer what is open in the terminal first.' });
   }
   // Already up — from a previous open, or opened by hand. Just read it.
-  const already = await capturePane(session.paneId, 40);
-  const showing = parseModelDialog(already);
+  const already = await capturePane(paneId, 40);
+  let showing = parseModelDialog(already);
+  if (showing?.cursorOnMore) {
+    // The one row that offers no `s`, so which picker this is cannot be told from here.
+    await sendKeys(paneId, 'Up');
+    await new Promise((r) => setTimeout(r, MODEL_STEP_MS));
+    showing = parseModelDialog(await capturePane(paneId, 40));
+  }
   if (showing) {
-    return res.json({ ok: true, dialog: await readWholeModelList(session.paneId, showing) });
+    // `/config` leads to a picker with the same heading, whose only commit is the default
+    // for every new session. The panel did not open it and cannot use it.
+    if (!showing.sessionOnly) {
+      return res.status(409).json({
+        error: 'A model picker that only sets the default for new sessions is open in the terminal. Close it there first.',
+      });
+    }
+    return res.json({ ok: true, dialog: await readWholeModelList(paneId, showing) });
   }
   // Up, and unreadable. Say which box, and get out of it rather than leaving the session
-  // holding one the panel put there — the failure this feature exists to end was a 409
+  // holding one the panel may have put there — the failure this exists to end was a 409
   // repeated forever over a picker nothing would close.
-  if (modelDialogOpen(already) || modelConfirmOpen(already)) {
-    const closed = await closeModelDialog(session.paneId).catch(() => false);
-    registry.refresh().catch(() => {});
-    return res.status(502).json({
-      error: closed
-        ? 'The model picker came up in a shape the panel could not read — it has been closed. Try again, or use /model in the terminal.'
-        : 'The model picker is open in the terminal and the panel cannot read or close it. Press Esc there.',
-    });
+  if (holdsOwnBox(already, 'model') === 'titled') {
+    return failOwnBox(res, paneId, 'model', 502, 'The model picker was already open, in a shape the panel could not read.');
   }
 
   if (before.state === 'dialog') {
     return res.status(409).json({ error: `${before.dialog} is open in the terminal.` });
   }
+  if (paneLock.held(paneId)) {
+    return res.status(409).json({ error: 'The panel is typing into this session. Try again in a moment.' });
+  }
 
   try {
-    await sendText(session.paneId, '/model');
-    await new Promise((r) => setTimeout(r, 450));
-    const dialog = parseModelDialog(await capturePane(session.paneId, 40));
-    if (!dialog) {
-      // Never leave a half-opened modal behind holding the session. `closeModelDialog`
-      // rather than one blind Escape: the box may be up and merely unreadable, which is
-      // precisely the case a single press used to be asked to cover and did not.
-      await closeModelDialog(session.paneId).catch(() => {});
-      return res.status(502).json({ error: 'The model picker did not come up.' });
-    }
-    res.json({ ok: true, dialog: await readWholeModelList(session.paneId, dialog) });
+    await sendText(paneId, '/model');
   } catch (err) {
-    res.status(err instanceof PaneBlockedError ? 409 : 500).json({ error: err.message });
+    return res.status(err instanceof PaneBlockedError ? 409 : 500).json({ error: err.message });
   }
-});
+  const got = await readOwnBox(paneId, 'model', parseModelDialog);
+  if (!got.dialog) {
+    registry.refresh().catch(() => {});
+    return res.status(502).json({ error: unreadableBox('The model picker', got) });
+  }
+  if (!got.dialog.sessionOnly) {
+    return failOwnBox(res, paneId, 'model', 502, 'The model picker did not offer to switch this session only, so nothing was changed.');
+  }
+  return res.json({ ok: true, dialog: await readWholeModelList(paneId, got.dialog) });
+}
 
 /** Escape out of it, leaving nothing open behind the panel. */
 app.post('/api/sessions/:id/model/cancel', async (req, res) => {
   const session = registry.get(req.params.id);
   if (!session?.paneId) return res.status(404).json({ error: 'Unknown or read-only session.' });
-  const closed = await closeModelDialog(session.paneId).catch(() => false);
+  const closed = await inTurn(session.paneId, () => closeOwnBox(session.paneId, 'model')).catch(() => false);
   registry.refresh().catch(() => {});
   res.json({ ok: true, closed });
 });
@@ -4883,112 +4904,93 @@ app.post('/api/sessions/:id/model', async (req, res) => {
   const session = registry.get(req.params.id);
   if (!session?.paneId) return res.status(404).json({ error: 'Unknown or read-only session.' });
 
-  const wanted = Number(req.body?.index);
-  const expectLabel = req.body?.expectLabel;
-
-  try {
-    for (let step = 0; step <= MODEL_STEPS; step += 1) {
-      const text = await capturePane(session.paneId, 40);
-      const dialog = parseModelDialog(text);
-      if (!dialog) {
-        // Not open is one answer; open and unreadable is a different one, and leaving that
-        // second case alone is what used to strand a session behind its own picker.
-        if (modelDialogOpen(text) || modelConfirmOpen(text)) {
-          const closed = await closeModelDialog(session.paneId).catch(() => false);
-          registry.refresh().catch(() => {});
-          return res.status(409).json({
-            error: closed
-              ? 'The picker changed into something the panel could not read — nothing was set, and it has been closed.'
-              : 'The picker changed into something the panel can neither read nor close. Press Esc in the terminal.',
-          });
-        }
-        return res.status(409).json({ error: 'The model picker is not open.' });
-      }
-
-      const target = dialog.options.find((o) => o.index === wanted);
-      if (!target) {
-        // On a short pane the box is a three-row window onto the list, so the row that was
-        // clicked can be off screen entirely — which is not "no such option", it is "not
-        // yet". Step toward it off the window's own bounds and re-read, the same discipline
-        // as every other press here; `expectLabel` is checked the moment it comes into view,
-        // which is still before anything is committed.
-        const first = dialog.options[0]?.index;
-        const last = dialog.options[dialog.options.length - 1]?.index;
-        const key =
-          dialog.windowed && wanted >= 1 && wanted <= (dialog.total ?? Infinity)
-            ? wanted < first
-              ? 'Up'
-              : wanted > last
-                ? 'Down'
-                : null
-            : null;
-        if (!key) return res.status(400).json({ error: `Option ${wanted} is not on screen.` });
-        await sendKeys(session.paneId, key);
-        await new Promise((r) => setTimeout(r, MODEL_STEP_MS));
-        continue;
-      }
-      // The row that was clicked must still be the row at that number.
-      if (expectLabel && expectLabel !== target.label) {
-        return res.status(409).json({
-          error: 'The picker changed — nothing was sent. Open it again.',
-          dialog,
-        });
-      }
-
-      const key = stepToward(dialog.cursorIndex, wanted);
-      if (!key) {
-        await sendKeys(session.paneId, 's');
-        await new Promise((r) => setTimeout(r, 400));
-
-        // `s` is not always the last key. See `parseModelConfirm`: mid-conversation the
-        // switch is held behind one more box, and until it is answered nothing has changed.
-        let confirm = parseModelConfirm(await capturePane(session.paneId, 40));
-        if (!confirm) {
-          await new Promise((r) => setTimeout(r, 350));
-          confirm = parseModelConfirm(await capturePane(session.paneId, 40));
-        }
-
-        if (confirm) {
-          // The click already said "switch to this" — the box only warns what it costs. But
-          // it is answered with a digit, so the model it names has to be the model that was
-          // asked for; anything else and we are reading a screen we don't understand.
-          if (!confirmNames(confirm.target, target)) {
-            await closeModelDialog(session.paneId);
-            registry.refresh().catch(() => {});
-            return res.status(409).json({
-              error: `The terminal asked about "${confirm.target}", not ${target.label} — nothing was changed.`,
-            });
-          }
-          await sendKeys(session.paneId, String(confirm.yesIndex));
-          await new Promise((r) => setTimeout(r, 450));
-          if (parseModelConfirm(await capturePane(session.paneId, 40))) {
-            return res.status(502).json({
-              error: 'The switch is still waiting on a confirmation in the terminal.',
-            });
-          }
-          const footerModel = noteSwitched(session.paneId, target);
-          registry.refresh().catch(() => {});
-          return res.json({ ok: true, model: target.label, footerModel, reread: true });
-        }
-
-        // No confirmation, so the picker should be gone. Still up means `s` didn't take.
-        if (parseModelDialog(await capturePane(session.paneId, 40))) {
-          return res.status(502).json({ error: 'The picker did not accept the change.' });
-        }
-        const footerModel = noteSwitched(session.paneId, target);
-        registry.refresh().catch(() => {});
-        return res.json({ ok: true, model: target.label, footerModel });
-      }
-      await sendKeys(session.paneId, key);
-      await new Promise((r) => setTimeout(r, MODEL_STEP_MS));
-    }
-    res.status(500).json({
-      error: 'The cursor would not settle on that row — nothing was set. Finish it in the terminal.',
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  const { paneId } = session;
+  await inTurn(paneId, () => setModel(paneId, Number(req.body?.index), req.body?.expectLabel, res)).catch(
+    async (err) => {
+      if (!res.headersSent) await failOwnBox(res, paneId, 'model', 500, err.message);
+    },
+  );
 });
+
+async function setModel(paneId, wanted, expectLabel, res) {
+  const fail = (status, error) => failOwnBox(res, paneId, 'model', status, error);
+
+  for (let step = 0; step <= MODEL_STEPS; step += 1) {
+    const text = await capturePane(paneId, 40);
+    const dialog = parseModelDialog(text);
+    if (!dialog) {
+      // Not open is one answer; open and unreadable is a different one, and leaving that
+      // second case alone is what used to strand a session behind its own picker.
+      if (!holdsOwnBox(text, 'model')) return res.status(409).json({ error: 'The model picker is not open.' });
+      return fail(409, 'The picker changed into something the panel could not read, so nothing was set.');
+    }
+
+    const target = dialog.options.find((o) => o.index === wanted);
+    if (!target) {
+      // On a short pane the box is a three-row window onto the list, so the row that was
+      // clicked can be off screen entirely — which is not "no such option", it is "not
+      // yet". Step toward it off the window's own bounds and re-read, the same discipline
+      // as every other press here; `expectLabel` is checked the moment it comes into view,
+      // which is still before anything is committed.
+      const first = dialog.options[0]?.index;
+      const last = dialog.options[dialog.options.length - 1]?.index;
+      const key =
+        dialog.windowed && wanted >= 1 && wanted <= (dialog.total ?? Infinity)
+          ? wanted < first || dialog.cursorOnMore
+            ? 'Up'
+            : wanted > last
+              ? 'Down'
+              : null
+          : null;
+      if (!key) return fail(400, `Option ${wanted} is not on screen, so nothing was set.`);
+      await sendKeys(paneId, key);
+      await new Promise((r) => setTimeout(r, MODEL_STEP_MS));
+      continue;
+    }
+    // The row that was clicked must still be the row at that number.
+    if (expectLabel && expectLabel !== target.label) {
+      return fail(409, 'The picker changed, so nothing was set. Open it again.');
+    }
+
+    // `stepToward` answers null for "arrived" and for "no idea where it is". Only one of
+    // those may be followed by a commit.
+    const at = modelCursor(dialog);
+    if (at == null) return fail(409, 'The panel lost the cursor in the picker, so nothing was set.');
+    const key = stepToward(at, wanted);
+    if (key) {
+      await sendKeys(paneId, key);
+      await new Promise((r) => setTimeout(r, MODEL_STEP_MS));
+      continue;
+    }
+
+    if (!dialog.sessionOnly) {
+      return fail(409, 'The picker did not offer to switch this session only, so nothing was set.');
+    }
+    await sendKeys(paneId, 's');
+
+    // `s` is not always the last key. See `parseModelConfirm`: mid-conversation the
+    // switch is held behind one more box, and until it is answered nothing has changed.
+    let after = await afterCommit(paneId, 'model', parseModelConfirm);
+    const confirm = after.next;
+    if (confirm) {
+      // The click already said "switch to this" — the box only warns what it costs. But
+      // it is answered with a digit, so the model it names has to be the model that was
+      // asked for; anything else and we are reading a screen we don't understand.
+      if (!confirmNames(confirm.target, target)) {
+        return fail(409, `The terminal asked about "${confirm.target}", not ${target.label}, so nothing was changed.`);
+      }
+      await sendKeys(paneId, String(confirm.yesIndex));
+      after = await afterCommit(paneId, 'model');
+    }
+    // Still up means the key didn't take.
+    if (!after.gone) return fail(502, 'The picker did not accept the change.');
+
+    const footerModel = noteSwitched(paneId, target);
+    registry.refresh().catch(() => {});
+    return res.json({ ok: true, model: target.label, footerModel, ...(confirm ? { reread: true } : {}) });
+  }
+  return fail(500, 'The cursor would not settle on that row, so nothing was set.');
+}
 
 /* ------------------------------------------------------------- effort --- */
 
@@ -5007,38 +5009,49 @@ const EFFORT_STEPS = 10; // five stops today; a bound, not a count
 app.post('/api/sessions/:id/effort/open', async (req, res) => {
   const session = registry.get(req.params.id);
   if (!session?.paneId) return res.status(404).json({ error: 'Unknown or read-only session.' });
+  await inTurn(session.paneId, () => openEffortSlider(session.paneId, res)).catch(async (err) => {
+    if (!res.headersSent) await failOwnBox(res, session.paneId, 'effort', 500, err.message);
+  });
+});
 
-  const before = await readPaneState(session.paneId);
+async function openEffortSlider(paneId, res) {
+  const before = await readPaneState(paneId);
   if (before.prompt || before.plan || before.question || before.state === 'needs-decision') {
     return res.status(409).json({ error: 'Answer what is open in the terminal first.' });
   }
-  const showing = parseEffortDialog(await capturePane(session.paneId, 40));
+  const already = await capturePane(paneId, 40);
+  const showing = parseEffortDialog(already);
   if (showing) return res.json({ ok: true, dialog: showing });
+  if (holdsOwnBox(already, 'effort') === 'titled') {
+    return failOwnBox(res, paneId, 'effort', 502, 'The effort slider was already open, in a shape the panel could not read.');
+  }
 
   if (before.state === 'dialog') {
     return res.status(409).json({ error: `${before.dialog} is open in the terminal.` });
   }
+  if (paneLock.held(paneId)) {
+    return res.status(409).json({ error: 'The panel is typing into this session. Try again in a moment.' });
+  }
 
   try {
-    await sendText(session.paneId, '/effort');
-    await new Promise((r) => setTimeout(r, 450));
-    const dialog = parseEffortDialog(await capturePane(session.paneId, 40));
-    if (!dialog) {
-      await sendKeys(session.paneId, 'Escape').catch(() => {});
-      return res.status(502).json({ error: 'The effort slider did not come up.' });
-    }
-    res.json({ ok: true, dialog });
+    await sendText(paneId, '/effort');
   } catch (err) {
-    res.status(err instanceof PaneBlockedError ? 409 : 500).json({ error: err.message });
+    return res.status(err instanceof PaneBlockedError ? 409 : 500).json({ error: err.message });
   }
-});
+  const got = await readOwnBox(paneId, 'effort', parseEffortDialog);
+  if (!got.dialog) {
+    registry.refresh().catch(() => {});
+    return res.status(502).json({ error: unreadableBox('The effort slider', got) });
+  }
+  return res.json({ ok: true, dialog: got.dialog });
+}
 
 app.post('/api/sessions/:id/effort/cancel', async (req, res) => {
   const session = registry.get(req.params.id);
   if (!session?.paneId) return res.status(404).json({ error: 'Unknown or read-only session.' });
-  await sendKeys(session.paneId, 'Escape').catch(() => {});
+  const closed = await inTurn(session.paneId, () => closeOwnBox(session.paneId, 'effort')).catch(() => false);
   registry.refresh().catch(() => {});
-  res.json({ ok: true });
+  res.json({ ok: true, closed });
 });
 
 /**
@@ -5062,45 +5075,50 @@ app.post('/api/sessions/:id/effort', async (req, res) => {
     return res.status(400).json({ error: 'ultracode must be true or false.' });
   }
 
-  try {
-    // One more press than the scale has stops, plus one for the toggle.
-    for (let step = 0; step <= EFFORT_STEPS + 1; step += 1) {
-      const dialog = parseEffortDialog(await capturePane(session.paneId, 40));
-      if (!dialog) return res.status(409).json({ error: 'The effort slider is not open.' });
-      if (!dialog.levels.some((l) => l.id === wanted)) {
-        return res.status(400).json({ error: `“${wanted}” is not on the scale.` });
-      }
-      if (ultracode !== undefined && dialog.ultracode === null) {
-        return res.status(400).json({ error: 'This slider has no Ultracode toggle.' });
-      }
-
-      const key =
-        nudgeToward(dialog, wanted) ||
-        (ultracode !== undefined && dialog.ultracode !== ultracode ? 'Tab' : null);
-      if (key) {
-        await sendKeys(session.paneId, key);
-        await new Promise((r) => setTimeout(r, 160));
-        continue;
-      }
-
-      const commit = commitKey(dialog);
-      await sendKeys(session.paneId, commit.key);
-      await new Promise((r) => setTimeout(r, 400));
-      registry.refresh().catch(() => {});
-      // The box closes when it takes the key. Still open means nothing was committed.
-      if (parseEffortDialog(await capturePane(session.paneId, 40))) {
-        return res.status(502).json({ error: 'The slider did not take the key, so nothing was set.' });
-      }
-      return res.json({ ok: true, effort: wanted, ultracode: dialog.ultracode, scope: commit.scope });
-    }
-    // Nothing was committed, so nothing was written. Say so plainly and leave it open.
-    res.status(500).json({
-      error: 'The marker would not settle on that level, so nothing was set. Finish it in the terminal.',
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  const { paneId } = session;
+  await inTurn(paneId, () => setEffort(paneId, wanted, ultracode, res)).catch(async (err) => {
+    if (!res.headersSent) await failOwnBox(res, paneId, 'effort', 500, err.message);
+  });
 });
+
+async function setEffort(paneId, wanted, ultracode, res) {
+  const fail = (status, error) => failOwnBox(res, paneId, 'effort', status, error);
+
+  // One more press than the scale has stops, plus one for the toggle.
+  for (let step = 0; step <= EFFORT_STEPS + 1; step += 1) {
+    const text = await capturePane(paneId, 40);
+    const dialog = parseEffortDialog(text);
+    if (!dialog) {
+      if (!holdsOwnBox(text, 'effort')) return res.status(409).json({ error: 'The effort slider is not open.' });
+      return fail(409, 'The slider changed into something the panel could not read, so nothing was set.');
+    }
+    if (!dialog.levels.some((l) => l.id === wanted)) {
+      return fail(400, `“${wanted}” is not on the scale, so nothing was set.`);
+    }
+    if (ultracode !== undefined && dialog.ultracode === null) {
+      return fail(400, 'This slider has no Ultracode toggle, so nothing was set.');
+    }
+
+    const key =
+      nudgeToward(dialog, wanted) ||
+      (ultracode !== undefined && dialog.ultracode !== ultracode ? 'Tab' : null);
+    if (key) {
+      await sendKeys(paneId, key);
+      await new Promise((r) => setTimeout(r, 160));
+      continue;
+    }
+
+    const commit = commitKey(dialog);
+    await sendKeys(paneId, commit.key);
+    // The box closes when it takes the key. Still open means nothing was committed.
+    const { gone } = await afterCommit(paneId, 'effort');
+    if (!gone) return fail(502, 'The slider did not take the key, so nothing was set.');
+    registry.refresh().catch(() => {});
+    return res.json({ ok: true, effort: wanted, ultracode: dialog.ultracode, scope: commit.scope });
+  }
+  // Nothing was committed, so nothing was written. Say so plainly.
+  return fail(500, 'The marker would not settle on that level, so nothing was set.');
+}
 
 /**
  * Show this session's folder in Finder.

@@ -1,0 +1,30 @@
+  ⎿  Kept model as Haiku 5.5
+
+❯ Run exactly this with Bash in the foreground: sleep 45; echo
+  finished-ok
+
+⏺ Bash(sleep 45; echo finished-ok)
+  ⎿  Running… (16s · timeout 1m)
+     (ctrl+b twice to run in background)
+
+✽ Deliberating… (19s · ↓ 121 tokens)
+
+──────────────────────────────────────────────────────────────────────
+  Effort
+
+    Faster                             Smarter
+    ──────────▲───────────────────────────────      Ultracode  off
+    low     medium     high     xhigh      max      tab to toggle
+
+                   The default effort for this model
+
+
+  ←/→ to adjust · s to use this session only · enter to save · esc
+  to cancel
+
+──────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────
+  alpha (main) | Haiku 5.5 | ctx: 11%        Kept model as Haiku 5.5
+  ⏵⏵ auto mode on                                                /rc
+

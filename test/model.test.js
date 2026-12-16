@@ -71,13 +71,24 @@ test('stepping never yields anything but an arrow', () => {
   }
 });
 
-/* Recognition needs the footer, because the code downstream of it ends in a keystroke. */
-test('a list of models under some other footer is not the picker', () => {
-  const text = fixture('dialog-model.txt').replace(
-    /Enter to set as default.*$/m,
-    '  Enter to confirm · Esc to cancel',
-  );
-  assert.equal(parseModelDialog(text), null);
+/*
+ * The footer does not decide whether this is the box — a reworded one is how the panel lost
+ * the picker on v2.1.350. It decides whether `s` may be pressed, because the same heading over
+ * the same rows is also the picker `/config` leads to, whose only commit is a global default.
+ */
+test('a picker under some other footer is read, and never offered as session-only', () => {
+  for (const footer of ['  Enter to confirm · Esc to cancel', '  enter to confirm · esc to go back', '']) {
+    const text = fixture('dialog-model.txt').replace(/Enter to set as default.*$/m, footer);
+    const d = parseModelDialog(text);
+    assert.equal(d.options.length, 5, footer);
+    assert.equal(d.sessionOnly, false, footer);
+  }
+});
+
+test('every captured picker offers the session-only key, whichever way it is worded', () => {
+  const files = fs.readdirSync(FIXTURES).filter((f) => /^dialog-model/.test(f) && !/confirm|-more/.test(f));
+  assert.ok(files.length >= 15);
+  for (const name of files) assert.equal(parseModelDialog(fixture(name)).sessionOnly, true, name);
 });
 
 /* ------------------------------------------------------ the second screen --- */
@@ -497,4 +508,90 @@ test('a heading in the scrollback is not a box', () => {
     .filter((l) => !/to set as default/.test(l))
     .join('\n')}\n❯ \n`;
   assert.equal(modelDialogOpen(stale), false);
+});
+
+/* --------------------------------------------------------------- v2.1.350 --- */
+
+/*
+ * The break this section is for: the footer went from `Enter to set as default · s to use
+ * this session only · Esc to cancel` to the line below, and the parser required the first
+ * half of the old one. Every fixture is a real capture from a session in the sandbox's
+ * `alpha`, created at the size it was captured at. The banner's folder was shortened to
+ * `~/…/foreman-sandbox/alpha`, which no parser reads.
+ */
+const V350 = ['Default (recommended)', 'Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5'];
+
+test('v2.1.350 reads as five models at 220, 70 and 80x23', () => {
+  for (const name of ['dialog-model-v350.txt', 'dialog-model-v350-narrow.txt', 'dialog-model-v350-short.txt']) {
+    const text = fixture(name);
+    assert.match(text, /s to use this session only · enter to save/, name);
+    const d = parseModelDialog(text);
+    assert.deepEqual(d.options.map((o) => o.label), V350, `${name} — \`More models\` is not one of them`);
+    assert.equal(d.currentIndex, 5, name);
+    assert.equal(d.cursorIndex, 5, name);
+    assert.equal(d.windowed, false, name);
+    assert.equal(d.partial, false, name);
+    assert.deepEqual(d.options.map(footerModelName), ['Opus 5.5', 'Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5'], name);
+  }
+});
+
+test('v2.1.350 counts what is above and below its window on rows of their own', () => {
+  const d = parseModelDialog(fixture('dialog-model-v350-scroll.txt'));
+  assert.deepEqual(d.options.map((o) => o.index), [2, 3, 4]);
+  assert.equal(d.cursorIndex, 3);
+  assert.equal(d.hidden, 3, '1 above, 2 below — one of those is `More models`');
+  assert.equal(d.partial, true);
+});
+
+test('a window one row tall reads, because 80x23 draws one while the session works', () => {
+  const text = fixture('dialog-model-v350-working-short.txt');
+  const d = parseModelDialog(text);
+  assert.deepEqual(d.options, [
+    { index: 5, label: 'Haiku 5.5', description: 'Fastest for quick answers', current: true, cursor: true },
+  ]);
+  assert.equal(d.hidden, 5);
+  assert.equal(d.partial, true);
+  // Without the counts round it, one numbered line under the heading is not a list.
+  const alone = text.replace(/^\s*[↑↓] \d more$/gm, '').replace('❯ 5.', '❯ 1.');
+  assert.equal(parseModelDialog(alone), null);
+});
+
+/*
+ * The row with no number. `s` is not offered on it, and a cursor there is not "nowhere":
+ * `stepToward(null)` answers null, which the caller reads as arrival and follows with a commit.
+ */
+test('a cursor on More models is known to be there, and steps off upwards', () => {
+  const d = parseModelDialog(fixture('dialog-model-v350-more.txt'));
+  assert.equal(d.cursorIndex, null);
+  assert.equal(d.cursorOnMore, true);
+  assert.equal(d.sessionOnly, false);
+  assert.equal(stepToward(Infinity, 5), 'Up');
+  assert.equal(parseModelDialog(fixture('dialog-model-v350.txt')).cursorOnMore, false);
+});
+
+test('the v2.1.350 confirmation reads, and is not a permission prompt', () => {
+  for (const name of ['dialog-model-v350-confirm.txt', 'dialog-model-v350-confirm-narrow.txt', 'dialog-model-v350-confirm-short.txt']) {
+    const text = fixture(name);
+    assert.match(text, /enter to confirm · esc to cancel/, `${name} — the hint it never used to have`);
+    assert.equal(parseModelConfirm(text).target, 'Sonnet 5.5', name);
+    assert.equal(parsePrompt(text), null, name);
+    assert.equal(parseModelDialog(text), null, name);
+  }
+});
+
+test('a version is one word: Opus 5 is not Opus 5.5', () => {
+  const row = { label: 'Opus 5.5', description: 'For complex work and everyday tasks' };
+  assert.equal(confirmNames('Opus 5.5', row), true);
+  assert.equal(confirmNames('Opus 5', row), false);
+  const first = { label: 'Default (recommended)', description: 'Opus 5.5 · For complex work and everyday tasks' };
+  assert.equal(confirmNames('Opus 5.5 (default)', first), true);
+  assert.equal(confirmNames('Opus 5.5 (default)', row), false);
+});
+
+test('the other parsers refuse every v2.1.350 picker', () => {
+  for (const name of fs.readdirSync(FIXTURES).filter((f) => /^dialog-model-v350/.test(f))) {
+    assert.equal(parsePrompt(fixture(name)), null, `permission / ${name}`);
+    assert.equal(parseQuestion(fixture(name)), null, `question / ${name}`);
+    assert.equal(parsePlanPrompt(fixture(name)), null, `plan / ${name}`);
+  }
 });

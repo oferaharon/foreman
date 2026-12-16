@@ -448,13 +448,26 @@ as `200 /effort/open` followed at once by `200 /effort/cancel`. The model picker
 "resolve the anchor after the await" in the same change. The effort picker now does the
 same thing (`composerEl?.effort`).
 
+**v2.1.350 reworded the keys and hid the slider again**, with the drawing unchanged: `tab to
+toggle`, and `←/→ to adjust · s to use this session only · enter to save · esc to cancel`. The
+parser required `Enter to confirm`, so `/effort/open` answered 502 at every size. The slider is
+now recognised by its heading, its track and its labels, and the key line is read only to learn
+how to commit. Every key was measured again and writes what it wrote before. Two things are new:
+
+- **At `max`, and when nothing but Ultracode has changed, the line offers no `s`.** It says
+  `enter to use this session only`. `s` was pressed in both states and commits for this session
+  only (`settings.json` byte-identical), so `commitKey` presses `s` there as well.
+- **Enter is the answer to one wording only**, v2.1.232's `Enter to confirm · Esc to cancel`. A
+  key line that matches neither is refused, because falling back to Enter on words nobody has
+  read is how a pick for one session becomes a default for all of them.
+
 **Not this trap, but it looked like one on the bench.** On a fresh session with one reply,
 the button read `effort` rather than the level. A 129 KB attachment record follows that
 reply, so `probe`'s 64 KB tail window never reaches the assistant record. It goes away
 once a session has a few turns. See
 [transcript#probe-samples-head-and-tail](transcript.md#probe-samples-head-and-tail).
 
-*Guards:* `server/effort.js` (`parseEffortDialog`, `commitKey`) · `web/app.js` (`buildEffortPicker`) · `test/fixtures/dialog-effort-v296*.txt`.
+*Guards:* `server/effort.js` (`parseEffortDialog`, `commitKey`) · `web/app.js` (`buildEffortPicker`) · `test/fixtures/dialog-effort-v296*.txt` · `test/fixtures/dialog-effort-v350*.txt`.
 
 ## bypass permissions is not a mode
 
@@ -498,6 +511,26 @@ a multi-select ends on has no hint at all, so it read as `idle` — and its two 
 "submit" and "cancel". If Claude Code will accept typing, it draws the box to type into.
 `❯` is useless as a composer marker; every picker marks its selected row with one.
 `test/fixtures/dialog-*.txt` are real captures — regenerate them rather than editing.
+
+**…and one screen draws both, with the composer dead — MEASURED on v2.1.350.** `/model` and
+`/effort` open at once even while the session is working, and then the box is drawn **above**
+the composer rather than in its place: rule, box, rule, `❯`, rule, footer, `⏵⏵ auto mode on`.
+The box has every key. It stays like that after the work ends, until somebody answers it. By
+the rule above that pane was `idle`, and two things followed. The panel could not see the box it
+had just opened, so it reported "did not come up" and left it there. And the pane was *free*:
+the queue could type a waiting message into the picker, where a digit, or the Enter that submits
+the message, sets the default model of every future session.
+
+`cutDeadComposer` (`server/box-over-composer.js`) takes the dead composer off before anything
+reads the screen, and from there it is an ordinary box. It is narrow on purpose, since a wrong
+match makes a working session unreachable: only the three headings the panel knows, only directly
+under a rule, and only with no transcript row between that rule and the composer's. Other
+commands that open mid-work were not measured.
+
+It also makes panes short. At 80×23 the two share the screen and the picker gets **one** row,
+or, with the cursor on `More models`, no numbered row at all.
+
+*Guards:* `server/tmux.js` (`parsePane`, `hasComposer`) · `server/box-over-composer.js` · `test/own-box.test.js` · `test/fixtures/dialog-*-working*.txt`.
 
 ## The plan-approval box
 
@@ -662,7 +695,7 @@ is under Traps and it is sharper than its size suggests.
 
 ## The model picker
 
-Moved here from `CLAUDE.md` on 2026-12-03 to keep that file small, unchanged apart from link paths. Where it says "the Traps above" or "the trap below", it means the Traps index in [`CLAUDE.md`](../../CLAUDE.md).
+Moved here from `CLAUDE.md` on 2026-12-03 to keep that file small; what v2.1.350 changed is at the end. Where it says "the Traps above" or "the trap below", it means the Traps index in [`CLAUDE.md`](../../CLAUDE.md).
 
 **In `/model`, a digit *commits*, and commits as the global default.** Not "moves the
 cursor", not "selects and waits for Enter" — pressing `4` picks Sonnet **and** rewrites
@@ -685,7 +718,7 @@ the browser couldn't draw. Here a digit *is* the answer (it selects and submits,
 session-only scope survives it — measured, `settings.json` untouched), so the endpoint
 presses the yes row's own digit after checking the model it names is the one that was
 clicked, and Escapes back out if it isn't. Note `Esc` goes back to the **picker**, not to
-the composer: `closeModelDialog` presses and re-reads rather than pressing once. Whether
+the composer: `closeOwnBox` (then `closeModelDialog`) presses and re-reads rather than pressing once. Whether
 the box appears at all depends on the cache, so both paths are live — a fresh session
 switches on `s` alone.
 
@@ -719,7 +752,8 @@ new; loosening the shared regex to admit `↓ 3.` would have taught every screen
 panel to read a scroll marker as part of an option. And **getting out must not depend on
 reading**: `modelDialogOpen` / `modelConfirmOpen` are witnesses by title and footer alone,
 and every path that used to abandon an unreadable picker now Escapes it and says so. A box
-the panel opened and cannot read is a box it must close.
+the panel opened and cannot read is a box it must close. (The footer half of that witness is
+what failed on v2.1.350, below.)
 
 What the endpoint does with all that: `/model/open` walks the cursor round the list with
 arrow keys — the only keys in this dialog that commit nothing — merging what each window
@@ -732,6 +766,46 @@ move the cursor is the end of a list that does not wrap; nothing inside a window
 that. It was found by driving the real menu from a browser, because every run driven from
 the CLI had happened to start on a row where the first press scrolled the window.
 
+**v2.1.350 broke all of it by rewording one line, and left the box up again.** The footer went
+from `Enter to set as default · s to use this session only · Esc to cancel` to `↑/↓ to navigate ·
+s to use this session only · enter to save · esc to cancel`. The parser and the witness both
+required the old words. So the picker could not be read, *and* `closeModelDialog`, which was
+written so that getting out would not depend on reading, decided there was nothing to get out
+of. The witness had been made independent of the rows and not of the footer. Two rules replace
+it:
+
+- **The box is its heading and its rows.** The footer answers one question only: whether `s` is
+  on offer (`sessionOnly`), and without it nothing is committed. The picker that `/config` leads
+  to has the same heading and rows and only a global commit, so this is not a formality.
+- **Whether to press Escape is asked of the composer, not of the box** (`server/own-box.js`).
+  The panel types `/model` only into a pane showing a composer. If that composer is then gone,
+  what replaced it is the panel's own box, whatever it says, unless it reads as a permission
+  prompt, a plan or a question. Every press is made on a capture taken just before it, and the
+  next one waits for the screen to answer the last, because an Escape that lands after the box
+  has gone interrupts the session. `/effort/cancel` used to press one blind.
+
+Opening waits up to five seconds for the box instead of reading once at 450 ms, which on a loaded
+Mac could be before the box was drawn and left it up behind a "did not come up".
+
+What else changed on that version, all measured:
+
+- `s` still means this session only, with and without `Switch model?`. `settings.json` was
+  byte-identical after every run.
+- **The list ends with an unnumbered row, `▸   More models`.** On it the footer drops `s` for
+  `enter to expand`. The panel never presses Enter here, so those models are not in its menu.
+  `stepToward` answers null both for "arrived" and for "cursor unknown", so a cursor on this row
+  is reported as `cursorOnMore` and an unknown one is refused before `s`.
+- **The window says `↑ 2 more` and `↓ 1 more` on rows of their own**, with no marker in the
+  cursor column, and the counts include `More models`. Six rows fit at 80×23; three showed at
+  80×16.
+- **`Switch model?` gained a footer, `enter to confirm · esc to cancel`**, which is all
+  `permission.js` needed to read it as a permission prompt with a "broader" yes. It is now
+  refused there by its title.
+- The model's name moved from the blurb to the label, and `Opus 5` can be listed beside
+  `Opus 5.5`, so `confirmNames` compares a version as one word.
+
+*Guards:* `server/model.js` · `server/own-box.js` · `server/permission.js` (`NOT_A_PERMISSION_RE`) · `test/model.test.js` · `test/own-box.test.js` · `test/fixtures/dialog-model-v350*.txt`.
+
 ## Effort by hand
 
 Moved here from `CLAUDE.md` on 2026-12-03 to keep that file small, unchanged apart from link paths. Where it says "the Traps above" or "the trap below", it means the Traps index in [`CLAUDE.md`](../../CLAUDE.md).
@@ -743,7 +817,7 @@ your default for new sessions"*), while `s`, `Tab` (the Ultracode toggle) and th
 write nothing, each checked against a hash of the file. So the panel commits with `s`.
 Up to v2.1.232 there was no `s` and Enter wrote the top-level `effortLevel`, and an old
 binary can still be running in a session, so `commitKey` falls back to Enter only where
-the screen offers no `s`, and the menu says which before you pick. The effort row inside
+the screen is that old one, and the menu says which before you pick. The effort row inside
 `/model` wrote globally even on `s` when last measured, so do not route effort through
 it. **Back `~/.claude/settings.json` up before pressing anything in `/effort` by hand.**
 [pane-parsers#the-effort-slider](pane-parsers.md#the-effort-slider)

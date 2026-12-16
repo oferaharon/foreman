@@ -1,0 +1,23 @@
+     (ctrl+b twice to run in background)
+
+· Harmonizing… (11s · ↓ 121 tokens)
+
+────────────────────────────────────────────────────────────────────────────────
+  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+    ↑ 4 more
+  ❯ 5.  Haiku 5.5 ✔            Fastest for quick answers
+    ↓ 1 more
+
+  ◐ Medium effort (default) ←/→ to adjust
+
+  Use /fast to turn on fast mode (Opus 5.5).
+
+  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  alpha (main) | Haiku 5.5 | ctx: 11%                                      /rc
+  ⏵⏵ auto mode on
+

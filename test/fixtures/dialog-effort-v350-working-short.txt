@@ -1,0 +1,23 @@
+  ⎿  Running… (16s)
+     (ctrl+b twice to run in background)
+
+✽ Harmonizing… (18s · ↓ 121 tokens)
+
+────────────────────────────────────────────────────────────────────────────────
+  Effort
+
+         Faster                             Smarter
+         ──────────▲───────────────────────────────      Ultracode  off
+         low     medium     high     xhigh      max      tab to toggle
+
+                        The default effort for this model
+
+
+  ←/→ to adjust · s to use this session only · enter to save · esc to cancel
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  alpha (main) | Haiku 5.5 | ctx: 11%                  Kept model as Haiku 5.5
+  ⏵⏵ auto mode on                                                          /rc
+
