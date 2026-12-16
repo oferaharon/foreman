@@ -821,3 +821,39 @@ the screen is that old one, and the menu says which before you pick. The effort 
 `/model` wrote globally even on `s` when last measured, so do not route effort through
 it. **Back `~/.claude/settings.json` up before pressing anything in `/effort` by hand.**
 [pane-parsers#the-effort-slider](pane-parsers.md#the-effort-slider)
+
+## A box shown as text
+
+**A box nobody parses is shown as text, and plain text does not say where the cursor is —
+MEASURED on v2.1.350 at 220×50, 70×50 and 80×23.** `server/box.js` draws one card for every
+box the five parsers, the trust gate and the exclusions leave over, and answers it with up,
+down, Enter and Esc. Opening thirteen of Claude Code's own boxes to build it turned up what
+the next person will otherwise get wrong:
+
+- **`/memory` draws `❯` on two rows at once**, and only the colour says which one Enter takes
+  (`box-memory.txt`, `box-memory-up.txt`). So a box's identity is a hash of the **`-pe`**
+  capture, and the plain text is stripped from those same bytes rather than captured again.
+  With two rows marked, Enter is refused: the person reading the card cannot tell either.
+- **`/resume`'s heading counts the cursor** — `Resume session (1 of 25)`. "Is this the same
+  box?" is asked of the heading with its digits blanked, or every `Down` would be a new box.
+- **The model picker has a second footer.** Reached from `/config` → *Model* it ends
+  `enter to confirm · esc to go back`, with no `s to use this session only`, so
+  `modelDialogOpen` answers **false** on it (`dialog-config-model.txt`) while its Enter still
+  writes the default for new sessions. The exclusion goes by the title as well, and by the
+  sentence *default for new sessions*. Any new wording for a screen that writes a default
+  belongs in `leftToTheTerminal`.
+- **On a short pane the composer's own top rule is drawn under the box**, with the session's
+  name in it. It is trimmed; it is not the box's.
+- **A composer with a footer `parsePane` cannot read looks exactly like a box**, headed by that
+  footer, over a session that may be working — and Esc there is an interrupt. So the
+  composer's *shape* (a rule, `❯` on the next line, a rule) refuses the card too.
+
+The card needs the box's top rule. A box drawn without one gets no card and keeps the old
+hint, because without it nothing says where the box starts and the transcript ends.
+
+And two about the client. The card is patched on the roster beat and is **not in
+`composerSig`**, where a moved cursor would rebuild the textarea. And a roster frame read just
+before a press can land just after it, so for `STALE_FRAME_MS` the card ignores the screen it
+pressed from, or the cursor would be seen to jump back.
+
+*Guards:* `server/box.js` (`parseBox`, `leftToTheTerminal`, `pressBoxKey`) · `server/claim.js` (`PaneLock#take`) · `web/box-card.js` · `test/box.test.js` · `test/fixtures/box-*.txt`.

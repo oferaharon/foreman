@@ -10,6 +10,7 @@ import { probe } from './transcript.js';
 import { slugFor, isLeadName } from './launch.js';
 import { OPEN_STATES } from './tasks.js';
 import { rememberGhost } from './ghost.js';
+import { readBox, settledBox, unhandled } from './box.js';
 import { contextPctOf } from './context-figures.js';
 import { forgeSummary } from './forge.js';
 import { DEFAULT_CONFIG_DIR, projectsDirOf, withNickname } from './account.js';
@@ -219,6 +220,9 @@ export class SessionRegistry extends EventEmitter {
     // stops being `idle`, because a stale suggestion is a stale *button*. `ghost.js` owns
     // both the parse and that rule.
     this.ghosts = new Map();
+    // paneId -> when this pane was first seen holding a box nothing else reads. The card waits
+    // for that to last (`settledBox`, `box.js`), so one bad read never draws one.
+    this.boxSince = new Map();
     // sessionId -> the agent panel's rows *with* their ticking numbers (`agentRows` on the
     // scrape), replaced whole every poll. Deliberately not on the roster: the roster is
     // broadcast on a diff, and an elapsed time and a token count move every poll, so they
@@ -277,7 +281,7 @@ export class SessionRegistry extends EventEmitter {
         // is waiting on you. It only reads as `dialog` because that's about whether the
         // pane can be *typed into*, which is a different question from whether it wants
         // something from you.
-        if (s.status === 'needs-decision' || s.question) return 0;
+        if (s.status === 'needs-decision' || s.question || s.box) return 0;
         if (s.needsYou) return 1;
         return 2;
       };
@@ -494,6 +498,9 @@ export class SessionRegistry extends EventEmitter {
       for (const paneId of this.ghosts.keys()) {
         if (!live.has(paneId)) this.ghosts.delete(paneId);
       }
+      for (const paneId of this.boxSince.keys()) {
+        if (!live.has(paneId)) this.boxSince.delete(paneId);
+      }
     }
 
     // Latest file wins if a session id appears twice. With more than one root scanned this
@@ -540,10 +547,12 @@ export class SessionRegistry extends EventEmitter {
     // tool blocks — and only the pane carries the box and its options.
     const scraped = new Map();
     const ghosted = new Map();
+    const boxes = new Map();
     await Promise.all(
       [...paneOf.entries()].map(async ([sid, bind]) => {
         const state = await readPaneState(bind.pane.paneId);
         scraped.set(sid, state);
+        boxes.set(sid, await this.#box(bind.pane.paneId, state));
         // The composer's ghost text, and only for a pane that is plainly idle. It is a
         // second `capture-pane`, with `-e` this time, so it rides inside this same
         // `Promise.all` rather than costing the poll another round trip — and it is skipped
@@ -653,6 +662,8 @@ export class SessionRegistry extends EventEmitter {
         dialog: scrape?.dialog || null,
         plan: scrape?.plan || null,
         question: scrape?.question || null,
+        // A box nothing above can read, as text, for the one generic card (`box.js`).
+        box: boxes.get(meta.sessionId) ?? null,
         model: footer.model,
         contextPct: contextPctOf(this.contextFigures, meta.sessionId, footer.contextPct),
         // Claude Code's own guess at the next prompt, offered as dim text in its composer.
@@ -697,6 +708,7 @@ export class SessionRegistry extends EventEmitter {
           status === 'needs-decision' ||
           Boolean(scrape?.plan) ||
           Boolean(scrape?.question) ||
+          Boolean(boxes.get(meta.sessionId)) ||
           (unread > 0 && status !== 'working'),
         lastActivity: meta.lastTs ? Date.parse(meta.lastTs) : meta.mtime,
       });
@@ -714,6 +726,7 @@ export class SessionRegistry extends EventEmitter {
       const scrape = await readPaneState(pane.paneId);
       unboundScrapes.set(id, scrape);
       const reason = unboundReason(pane, [...bySession.values()], sleeping);
+      const box = await this.#box(pane.paneId, scrape);
       const footer = rememberFooter(this.footers, pane.paneId, scrape);
       const ghostEligible = scrape.state === 'idle';
       const ghost = rememberGhost(this.ghosts, pane.paneId, {
@@ -745,6 +758,7 @@ export class SessionRegistry extends EventEmitter {
         dialog: scrape.dialog || null,
         plan: scrape.plan || null,
         question: scrape.question || null,
+        box,
         model: footer.model,
         contextPct: footer.contextPct,
         ghost,
@@ -765,7 +779,7 @@ export class SessionRegistry extends EventEmitter {
         workerOf: team?.role === 'worker' ? team.repo : null,
         team,
         account: withNickname(accountOf.get(pane.paneId), nicknames),
-        needsYou: Boolean(scrape.prompt) || Boolean(scrape.plan) || Boolean(scrape.question),
+        needsYou: Boolean(scrape.prompt || scrape.plan || scrape.question || box),
         lastActivity: pane.createdMs || Date.now(),
       });
     }
@@ -790,6 +804,13 @@ export class SessionRegistry extends EventEmitter {
     this.emit('tick', this.list());
   }
 
+  /** The unreadable box on this pane once it has lasted, or `null`. A second capture, taken
+   *  only for a pane already read as holding a box no parser knows. */
+  async #box(paneId, state) {
+    const box = unhandled(state) ? await readBox(paneId).catch(() => null) : null;
+    return settledBox(this.boxSince, paneId, box);
+  }
+
   #diff(next) {
     if (next.size !== this.sessions.size) return true;
     for (const [id, s] of next) {
@@ -811,6 +832,7 @@ export class SessionRegistry extends EventEmitter {
         prev.pinOrder !== s.pinOrder ||
         prev.dialog !== s.dialog ||
         JSON.stringify(prev.question) !== JSON.stringify(s.question) ||
+        prev.box?.id !== s.box?.id ||
         queueSig(prev.queued) !== queueSig(s.queued) ||
         // An interrupt freezes the queue without changing a single item in it, and a release
         // thaws it the same way — so the flag has to be in the diff on its own.

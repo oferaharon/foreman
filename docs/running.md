@@ -98,6 +98,9 @@ server/
   plan.js         parses the plan-approval box; answers by the option's own digit
   model.js        parses /model and the Switch model? box behind it; steps, never a digit
   effort.js       parses the /effort track; nudges the marker, then confirms
+  own-box.js      opening and closing the panel's own /model and /effort boxes
+  box-over-composer.js  a box drawn above a composer that takes no keys
+  box.js          any other box: its text, and the guard on up, down, Enter and Esc
   queue.js        messages waiting for a pane to be ready, persisted
   claim.js        the lock between a message and a pane — nothing types without it
   pins.js         panes held at the top of the rail, persisted

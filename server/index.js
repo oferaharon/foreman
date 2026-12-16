@@ -47,6 +47,7 @@ import { afterCommit, closeOwnBox, holdsOwnBox, inTurn, readOwnBox } from './own
 import { MessageQueue } from './queue.js';
 import { flushQueues as flushQueuesWith, interruptPane } from './queue-flush.js';
 import { PaneLock } from './claim.js';
+import { pressBoxKey } from './box.js';
 import { PinStore, carryPinOrder, splitPinOrder } from './pins.js';
 import { RateLimitStore } from './rate-limits.js';
 import { ContextFigures } from './context-figures.js';
@@ -1048,6 +1049,32 @@ app.post('/api/sessions/:id/key', async (req, res) => {
     });
     registry.refresh().catch(() => {});
     res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * One key — up, down, Enter or Esc — into a box the panel has no parser for.
+ *
+ * Everything that makes this safe is in `pressBoxKey` (`box.js`): the pane's lock, the live
+ * re-read, and what each key is held to. The answer carries the box as it is *now*, pressed
+ * or refused, so the card can redraw without waiting for a poll. No MCP tool calls this.
+ */
+app.post('/api/sessions/:id/box', async (req, res) => {
+  const session = registry.get(req.params.id);
+  if (!session?.paneId) return res.status(404).json({ error: 'Unknown or read-only session.' });
+
+  const key = String(req.body?.key ?? '');
+  try {
+    const result = await pressBoxKey(
+      { paneId: session.paneId, key, id: String(req.body?.id ?? ''), boxKey: String(req.body?.box ?? '') },
+      { lock: paneLock },
+    );
+    // Esc can stop a turn, and an Escape fires no hook (`StatusEngine#interrupted`).
+    if (result.ok && key === 'esc' && !result.box) status.interrupted(session.paneId, session.id);
+    res.status(result.ok ? 200 : 409).json(result);
+    registry.refresh().catch(() => {});
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

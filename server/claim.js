@@ -90,6 +90,17 @@ export class PaneLock {
     return false;
   }
 
+  /**
+   * Take the lock without asking what is on screen, for the one caller whose pane is never
+   * idle: `pressBoxKey` (`box.js`), which answers a box and reads it itself, under this lock.
+   * Give it back with `release`. Anything that types a message uses `claim`.
+   */
+  take(paneId) {
+    if (!paneId || this.#busy.has(paneId)) return false;
+    this.#busy.add(paneId);
+    return true;
+  }
+
   /** Hold a claimed pane for a beat after delivery, then let it go. */
   hold(paneId) {
     setTimeout(() => this.#busy.delete(paneId), this.#cooloff).unref?.();
