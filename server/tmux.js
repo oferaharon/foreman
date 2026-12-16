@@ -5,6 +5,7 @@ import { SESSION_PREFIX } from './config.js';
 import { parsePrompt } from './permission.js';
 import { parseQuestion } from './question.js';
 import { parsePlanPrompt } from './plan.js';
+import { cutDeadComposer } from './box-over-composer.js';
 import { FOOTER_MODEL_RE } from './model.js';
 import { composerEmpty, parseGhost } from './ghost.js';
 import { parseTrustGate, isTrustGate } from '../web/trust-gate.js';
@@ -616,7 +617,8 @@ function parseBackground(recent, panel) {
 export function parsePane(raw) {
   // Everything below reads the screen with the agent panel taken off — see `stripAgentPanel`.
   const panel = stripAgentPanel(raw);
-  const { text } = panel;
+  // …and with a composer that a `/model` or `/effort` box has taken the keys from.
+  const text = cutDeadComposer(panel.text);
   const lines = text.split('\n');
   const nonEmpty = lines.filter((l) => l.trim());
   const recent = nonEmpty.slice(-14);

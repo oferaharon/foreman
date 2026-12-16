@@ -27,6 +27,13 @@
 
 import { isExitBox } from './exit-box.js';
 
+/**
+ * Boxes that have a reader of their own, by heading. `Switch model?` had no key hints until
+ * Claude Code v2.1.350 gave it `enter to confirm · esc to cancel`, and from then on it parsed
+ * here as a permission prompt whose yes was "broader". It is `model.js`'s box.
+ */
+const NOT_A_PERMISSION_RE = /^(?:Switch model\?|Select model|Effort)$/i;
+
 /** The footer is the only reliable "a prompt is open right now" marker — on most boxes. */
 const FOOTER_RE = /(Esc to cancel|Enter to confirm|esc to reject)/i;
 
@@ -455,6 +462,7 @@ export function parsePrompt(text) {
   // be showing something wrong; every visible line goes to `detail` and both cards fall
   // back to their own word for the head.
   const title = scrolled ? null : body[0] || null;
+  if (title && NOT_A_PERMISSION_RE.test(title)) return null;
   const subject = scrolled ? null : body[1] || null;
 
   return {

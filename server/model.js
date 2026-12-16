@@ -1,12 +1,22 @@
+import { cutDeadComposer } from './box-over-composer.js';
 import { readOptionBlock } from './question.js';
 
 /**
  * Reading — and driving — the `/model` picker.
  *
  * The fourth numbered screen, and the one that punishes a wrong key hardest, because what
- * it writes is not in this session at all. Its own footer spells it out:
+ * it writes is not in this session at all. Its own footer spells it out — first as drawn up
+ * to v2.1.296 or so, then as v2.1.350 draws it:
  *
  *     Enter to set as default · s to use this session only · Esc to cancel
+ *     ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel
+ *
+ * That rewording is why **the box is recognised by its heading and its rows, never by a
+ * footer sentence**. This file used to require the first one, so on v2.1.350 the picker was
+ * a box it could neither read nor see, and the panel left it open over the session.
+ * The footer is still read for the one thing only it can say: whether `s` is on offer
+ * (`sessionOnly`). Without it nothing may be committed — the picker `/config` leads to has
+ * the same heading and the same rows, and its only commit is a global one.
  *
  * **A digit commits, and commits as the global default.** Pressing `4` here does not move a
  * cursor and does not wait for Enter — it selects Sonnet *and* rewrites `model` in
@@ -36,9 +46,17 @@ import { readOptionBlock } from './question.js';
  */
 export const FOOTER_MODEL_RE = /\b((?:Opus|Sonnet|Haiku|Fable)\s+[\d.]+(?:\s*\([^)]*\))?)/;
 
-/** The heading, and the footer that tells you what the keys do. Both, or it isn't this box. */
+/** The heading. It and the rows below it are what makes this the box. */
 const TITLE_RE = /^\s*Select model\s*$/i;
-const FOOTER_RE = /to set as default\s*·\s*s to use this session only/i;
+
+/** The session-only key, read across line breaks because a narrow pane wraps the footer. */
+const SESSION_KEY_RE = /\bs (?:to use|for) this session only\b/i;
+
+/**
+ * The composer's input line, which Claude Code draws from the first column. The picker's own
+ * `❯` is always indented, so this below a heading means the heading is scrollback.
+ */
+const COMPOSER_ROW_RE = /^❯/;
 
 /**
  * …and the second screen, which only sometimes exists.
@@ -53,15 +71,16 @@ const FOOTER_RE = /to set as default\s*·\s*s to use this session only/i;
  *     ❯ 1. Yes, switch to Sonnet 5
  *       2. No, go back
  *
- * and **nothing has changed yet**. It carries no key-hint footer at all, so it reads as
- * `needs-decision` with no prompt behind it — a shape this comment once attributed to the
- * trust gate, wrongly; that screen has always carried a full prompt — and a panel that
+ * and **nothing has changed yet**. It reads as `needs-decision` with no prompt behind it, and
+ * since v2.1.350 only because `permission.js` refuses it by its title: it used to carry no
+ * key-hint footer, and now draws `enter to confirm · esc to cancel`. A panel that
  * reported success after `s` was reporting a switch that had not happened, over a session
  * now sitting blocked on a box nobody in the browser could see.
  *
- * Measured in a scratch session: a digit here **selects and submits**, and the session-only
- * scope survives it (`Set model to Sonnet 5 for this session only`, `settings.json`
- * untouched). `Esc` goes back to the picker, not to the composer — one press is not an exit.
+ * Measured in a scratch session, again on v2.1.350: a digit here **selects and submits**, and
+ * the session-only scope survives it (`Set model to Sonnet 5 for this session only`,
+ * `settings.json` untouched). `Esc` goes back to the picker, not to the composer — one press
+ * is not an exit.
  */
 const CONFIRM_TITLE_RE = /^\s*Switch model\?\s*$/i;
 const YES_RE = /^Yes,\s*switch to\s+(.+)$/i;
@@ -108,6 +127,21 @@ const GAP_RE = /\s{2,}/;
  * **null** — over a box the panel had opened itself, which then could not be read, could
  * not be closed, and blocked the composer until somebody pressed Esc in the terminal.
  *
+ * **v2.1.350 says the same thing with two rows instead**, above and below the visible ones,
+ * and draws no marker in the cursor column:
+ *
+ *         ↑ 2 more
+ *         3.  Fable 5.2              For your toughest challenges
+ *         4.  Sonnet 5.5             Most efficient for simpler tasks
+ *       ❯ 5.  Haiku 5.5 ✔            Fastest for quick answers
+ *         ↓ 1 more
+ *
+ * It windows later, too: six rows fit at 80×23, and it took 80×16 to see three. And it ends
+ * the list with a row that has **no number**, `▸   More models`, which the counts include.
+ * The cursor can stand on it, and there `s` is not offered (`enter to expand`). The panel
+ * never presses Enter in this box, so it never expands it: it only has to know the cursor is
+ * there (`cursorOnMore`) in order to step off.
+ *
  * So the window is flattened before `readOptionBlock` ever sees it: the marker column is
  * blanked, the `… +N models` row is lifted out, and the run is rebased to start at 1. The
  * offset is added back afterwards. Nothing here changes what the shared block reader —
@@ -116,8 +150,10 @@ const GAP_RE = /\s{2,}/;
 const SCROLL_MARKERS = '↑↓';
 /** `  ↓ 3. Fable ✔` / `  ❯ 2. Opus` / `    1. Default` — enough of a row to find its number. */
 const ROW_HEAD_RE = new RegExp(`^(\\s*)([❯${SCROLL_MARKERS}])?(\\s*)(\\d{1,2})\\.(?=\\s)`);
-/** `     … +2 models` — how many rows the window is not showing. */
-const MORE_RE = /^\s*…\s*\+(\d+)\s+models?\s*$/;
+/** `     … +2 models`, or `↑ 2 more` / `↓ 1 more` — how many rows the window is not showing. */
+const MORE_RE = /^\s*(?:…\s*\+(\d+)\s+models?|[↑↓]\s+(\d+)\s+more)\s*$/;
+/** `  ❯ ▸   More models` — the one row with no number. */
+const MORE_MODELS_RE = /^\s*(❯)?\s*[▸▾]\s+\S/;
 
 /**
  * Cut the picker's option run down to a plain 1..N run `readOptionBlock` can read.
@@ -125,13 +161,14 @@ const MORE_RE = /^\s*…\s*\+(\d+)\s+models?\s*$/;
  * @param {string[]} nonEmpty the capture with blank lines dropped
  * @param {number} from index of the box's own title — nothing above it is touched, because
  *   a numbered line in the scrollback above is somebody's transcript, not an option
- * @returns {{lines: string[], offset: number, hidden: number, windowed: boolean}}
+ * @returns {{lines: string[], offset: number, hidden: number, windowed: boolean, cursorOnMore: boolean}}
  */
 function flattenWindow(nonEmpty, from) {
   const out = [];
   const rows = [];
   let hidden = 0;
   let windowed = false;
+  let cursorOnMore = false;
 
   for (let i = 0; i < nonEmpty.length; i += 1) {
     if (i < from) {
@@ -142,8 +179,14 @@ function flattenWindow(nonEmpty, from) {
     if (more) {
       // Lifted out rather than left in: below the last visible row it is harmless, but
       // above one it would be filed as that row's description and end up on a card.
-      hidden = Number(more[1]);
+      // Summed, because v2.1.350 counts what is above and what is below separately.
+      hidden += Number(more[1] ?? more[2]);
       windowed = true;
+      continue;
+    }
+    const models = MORE_MODELS_RE.exec(nonEmpty[i]);
+    if (models) {
+      cursorOnMore = Boolean(models[1]);
       continue;
     }
     const m = ROW_HEAD_RE.exec(nonEmpty[i]);
@@ -151,7 +194,7 @@ function flattenWindow(nonEmpty, from) {
     out.push(nonEmpty[i]);
   }
 
-  if (!rows.length) return { lines: out, offset: 0, hidden, windowed };
+  if (!rows.length) return { lines: out, offset: 0, hidden, windowed, cursorOnMore };
 
   const offset = Number(rows[0].m[4]) - 1;
   if (offset > 0) windowed = true;
@@ -168,28 +211,44 @@ function flattenWindow(nonEmpty, from) {
     out[at] = `${pad}${cursor}${m[3]}${num}.${out[at].slice(m[0].length)}`;
   }
 
-  return { lines: out, offset, hidden, windowed };
+  return { lines: out, offset, hidden, windowed, cursorOnMore };
+}
+
+/**
+ * A window one row tall, which `readOptionBlock` rightly refuses: one numbered line is not a
+ * list. Under this heading, with the box counting the rows it is hiding, it is.
+ *
+ * Not a curiosity: v2.1.350 draws it at 80×23 whenever `/model` is opened while the session
+ * works, because the box then shares the pane with the composer (`box-over-composer.js`).
+ *
+ * With the cursor on `More models` that row *is* the window, and there is no numbered one at
+ * all. Still the box, still somewhere to step off from, so it reads as a list of none.
+ */
+function readOnlyRow(lines, from, cursorOnMore) {
+  const at = lines.findIndex((l, i) => i >= from && ROW_HEAD_RE.test(l));
+  if (at < 0) return cursorOnMore ? { top: from, rows: [] } : null;
+  if (lines.slice(at + 1).some((l) => ROW_HEAD_RE.test(l))) return null;
+  const m = ROW_HEAD_RE.exec(lines[at]);
+  const label = lines[at].slice(m[0].length).trim();
+  return { top: at, rows: [{ index: Number(m[4]), label, selected: m[2] === '❯', description: null }] };
 }
 
 /**
  * Is `/model` on screen at all, whether or not its rows can be read?
  *
- * The title and the footer, and nothing about the options — which is the whole point.
- * `parseModelDialog` decides whether the panel may *drive* the box; this decides whether
- * there is a box to get **out of**, and those are different questions with different costs
- * for being wrong. A picker the panel opened and then failed to parse used to be
- * abandoned: `closeModelDialog` asked the same failing parser, concluded nothing was open,
- * returned `true` without ever pressing Escape, and left the session blocked behind a box
- * only the terminal could dismiss.
+ * The title, and no composer below it — so an old `Select model` line in the scrollback
+ * cannot stand in for a live one. Nothing about the options, and since v2.1.350 nothing
+ * about the footer either: this is what keeps the picker off the generic box card when the
+ * parser cannot read it, so it may not depend on a sentence that gets reworded.
  *
- * The footer is required *below* the title so an old `Select model` line in the scrollback
- * cannot stand in for a live one.
+ * **It is not what decides an Escape.** It says what the text looks like, and an Escape
+ * needs to know that a box owns the pane right now. That is `holdsOwnBox` in `own-box.js`.
  */
 export function modelDialogOpen(text) {
-  const lines = text.split('\n');
+  const lines = cutDeadComposer(text).split('\n');
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     if (!TITLE_RE.test(lines[i])) continue;
-    return lines.slice(i + 1).some((l) => FOOTER_RE.test(l));
+    return !lines.slice(i + 1).some((l) => COMPOSER_ROW_RE.test(l));
   }
   return false;
 }
@@ -207,18 +266,16 @@ export function modelConfirmOpen(text) {
 
 /**
  * @param {string} text raw `capture-pane` output
- * @returns {null | {kind, options, cursorIndex, currentIndex, windowed, hidden, total, partial}}
+ * @returns {null | {kind, options, cursorIndex, cursorOnMore, currentIndex, sessionOnly,
+ *   windowed, hidden, total, partial}} `sessionOnly` is whether this screen offers `s`. It
+ *   belongs to the row under the cursor, so read it again before committing.
  */
 export function parseModelDialog(text) {
-  const nonEmpty = text
+  const nonEmpty = cutDeadComposer(text)
     .split('\n')
     .map((l) => l.replace(/\s+$/, ''))
     .filter((l) => l.trim());
   if (!nonEmpty.length) return null;
-
-  // The footer is the load-bearing half of the recognition: a list of models under some
-  // other heading must never be driven by the code below, which ends in a keystroke.
-  if (!nonEmpty.some((l) => FOOTER_RE.test(l))) return null;
 
   // The title is found before anything is rewritten, because it is what bounds the
   // rewriting: only lines below the box's own heading are the box's own rows.
@@ -230,9 +287,11 @@ export function parseModelDialog(text) {
     }
   }
   if (titleAt < 0) return null;
+  const box = nonEmpty.slice(titleAt + 1);
+  if (box.some((l) => COMPOSER_ROW_RE.test(l))) return null; // a heading in the scrollback
 
-  const { lines, offset, hidden, windowed } = flattenWindow(nonEmpty, titleAt);
-  const block = readOptionBlock(lines);
+  const { lines, offset, hidden, windowed, cursorOnMore } = flattenWindow(nonEmpty, titleAt);
+  const block = readOptionBlock(lines) ?? (windowed ? readOnlyRow(lines, titleAt + 1, cursorOnMore) : null);
   if (!block) return null;
   const { top, rows } = block;
 
@@ -272,6 +331,8 @@ export function parseModelDialog(text) {
     kind: 'model',
     options,
     cursorIndex: options.find((o) => o.cursor)?.index ?? null,
+    cursorOnMore,
+    sessionOnly: SESSION_KEY_RE.test(box.map((l) => l.trim()).join(' ')),
     currentIndex: options.find((o) => o.current)?.index ?? null,
     // The box is showing a slice of the list...
     windowed,
@@ -292,7 +353,9 @@ export function parseModelDialog(text) {
  * while the footer names the **model** — `Opus 5 (1M context)`, `Sonnet 5`. The bridge is
  * the row's own blurb, which already speaks the footer's vocabulary (`Sonnet 5 · Efficient
  * for routine tasks`), so it is read with the footer's own pattern rather than a second one
- * written to match it.
+ * written to match it. v2.1.350 moved the name into the label (`Sonnet 5.5`, beside `Most
+ * efficient for simpler tasks`) on every row but the default one, so the label is tried first:
+ * where it names a model with its number, that is the model, whatever the blurb mentions.
  *
  * Why the panel needs to guess at all: setting a model takes a couple of keystrokes and the
  * terminal redraws its footer some unknowable time afterwards, so the roster frame that
@@ -312,7 +375,7 @@ export function parseModelDialog(text) {
  * @returns {string|null}
  */
 export function footerModelName(option) {
-  const m = FOOTER_MODEL_RE.exec(option?.description ?? '');
+  const m = FOOTER_MODEL_RE.exec(option?.label ?? '') ?? FOOTER_MODEL_RE.exec(option?.description ?? '');
   return m ? m[1].trim() : null;
 }
 
@@ -329,7 +392,11 @@ export function footerModelName(option) {
  * list the day it stops. The caller is bounded and re-reads after every press, so the extra
  * presses cost a fraction of a second and buy a rule that cannot walk the wrong way.
  *
- * @returns {'Down' | 'Up' | null} null when it is already there
+ * From the `More models` row, which has no number and sits below every row that does, `from`
+ * is `Infinity` and the answer is `Up`.
+ *
+ * @returns {'Down' | 'Up' | null} null when it is already there — **and** when `from` is
+ *   unknown, which is not the same thing: check for a cursor before reading null as arrival
  */
 export function stepToward(from, to) {
   if (from == null || from === to) return null;
@@ -351,7 +418,7 @@ export function stepToward(from, to) {
  * @returns {null | {kind, target, yesIndex, noIndex}}
  */
 export function parseModelConfirm(text) {
-  const nonEmpty = text
+  const nonEmpty = cutDeadComposer(text)
     .split('\n')
     .map((l) => l.replace(/\s+$/, ''))
     .filter((l) => l.trim());
@@ -383,7 +450,9 @@ export function parseModelConfirm(text) {
   };
 }
 
-const WORD_RE = /[a-z0-9]+/g;
+// A version stays one word: split at its dot, `Opus 5` would be found inside `Opus 5.5`, and
+// v2.1.350 lists both.
+const WORD_RE = /[a-z0-9]+(?:\.[0-9]+)*/g;
 const words = (s) => new Set(String(s).toLowerCase().match(WORD_RE) ?? []);
 
 /**

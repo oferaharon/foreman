@@ -1,0 +1,50 @@
+ ▐▛███▛█   Claude Code v2.1.350
+▝▜██████▀  Haiku 5.5 with medium effort · Claude Max
+ ▝▝   ▝▝   ~/…/foreman-sandbox/alpha
+
+
+❯ /model
+  ⎿  Kept model as Haiku 5.5
+
+❯ /effort
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Effort
+
+                                                                               Faster                             Smarter
+                                                                               ──────────▲───────────────────────────────      Ultracode  off
+                                                                               low     medium     high     xhigh      max      tab to toggle
+
+                                                                                              The default effort for this model
+
+
+  ←/→ to adjust · s to use this session only · enter to save · esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

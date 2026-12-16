@@ -232,3 +232,54 @@ test('the effort parser refuses every other box', () => {
     assert.equal(parseEffortDialog(fixture(name)), null, name);
   }
 });
+
+/* --------------------------------------------------------------- v2.1.350 --- */
+
+/*
+ * Same drawing, other words: `tab to toggle`, and `s to use this session only · enter to
+ * save`. The old reader required `Enter to confirm`, so the slider did not come up at all.
+ */
+for (const [file, current, ultracode] of [
+  ['dialog-effort-v350.txt', 'medium', false],
+  ['dialog-effort-v350-narrow.txt', 'medium', false],
+  ['dialog-effort-v350-short.txt', 'medium', false],
+  ['dialog-effort-v350-wrapped.txt', 'medium', false],
+  ['dialog-effort-v350-max.txt', 'max', false],
+]) {
+  test(`v2.1.350 reads as five stops and a toggle / ${file}`, () => {
+    const d = parseEffortDialog(fixture(file));
+    assert.ok(d, 'the slider was not recognised');
+    assert.deepEqual(d.levels.map((l) => l.id), LEVELS_V296);
+    assert.equal(d.current, current);
+    assert.equal(d.ultracode, ultracode);
+    assert.deepEqual(commitKey(d), { key: 's', scope: 'this session only' });
+  });
+}
+
+/*
+ * At `max` the key line offers no `s`, and says `enter to use this session only`. Both keys
+ * are session-only there; the panel presses `s`, which was measured to work, so that Enter is
+ * still a key it never sends to a slider that has another.
+ */
+test('at max, where the screen names only enter, the commit is still `s`', () => {
+  const text = fixture('dialog-effort-v350-max.txt');
+  assert.match(text, /enter to use this session only/);
+  assert.doesNotMatch(text, /\bs to use this session only/);
+  assert.equal(commitKey(parseEffortDialog(text)).key, 's');
+});
+
+/* Enter is only ever the fallback of the one old wording it was measured on. */
+test('a slider whose keys have been reworded again is refused, not answered with Enter', () => {
+  for (const keys of ['enter to save · esc to cancel', 'Enter to apply · Esc to cancel', '']) {
+    const text = fixture('dialog-effort-v350.txt').replace(/(←\/→ to adjust).*/, `$1 · ${keys}`);
+    assert.equal(parseEffortDialog(text), null, keys);
+  }
+});
+
+test('every slider refuses the other parsers, and they it', () => {
+  for (const name of EFFORT_FIXTURES) {
+    assert.ok(parseEffortDialog(fixture(name)), name);
+    assert.equal(parseModelDialog(fixture(name)), null, name);
+    assert.equal(parsePrompt(fixture(name)), null, name);
+  }
+});

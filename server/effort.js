@@ -23,7 +23,17 @@
  * runs. A label starting past the track's end makes the reading refuse rather than guess,
  * because the next thing Claude Code puts there will not be named here.
  *
- * **What each key writes, measured on v2.1.296** against a hash of
+ * v2.1.350 kept the drawing and reworded the keys — `tab to toggle`, and
+ *
+ *     ←/→ to adjust · s to use this session only · enter to save · esc to cancel
+ *
+ * — which hid the slider from a reader that required `Enter to confirm`. So the slider is
+ * recognised by its heading, its track and its labels, and the key line is read only to
+ * learn how to commit. **At `max`, and when nothing but Ultracode has changed, that line
+ * offers no `s`**: it says `enter to use this session only`. `s` was pressed in both states
+ * and commits for this session only, so it is pressed there too, and Enter never is.
+ *
+ * **What each key writes, measured on v2.1.296 and again on v2.1.350** against a hash of
  * `~/.claude/settings.json`:
  * - `←`/`→` move the marker and write nothing.
  * - `Tab` flips Ultracode and writes nothing.
@@ -36,9 +46,11 @@
  * of those measurements was put back from a backup.
  */
 
-/** The heading and the key line. Both, or this is some other track-shaped thing. */
+import { cutDeadComposer } from './box-over-composer.js';
+
+/** The heading, and the line the keys are on. The second is found by its arrows alone. */
 const TITLE_RE = /^\s*Effort\s*$/;
-const FOOTER_RE = /←\/→\s*to adjust\s*·\s*Enter to confirm/;
+const KEYS_RE = /^\s*←\/→/;
 
 /** The track: box-drawing, with the marker somewhere on it. */
 const TRACK_RE = /^[\s─┆▲]*▲[\s─┆]*$/;
@@ -51,20 +63,27 @@ const TRACK_RE = /^[\s─┆▲]*▲[\s─┆]*$/;
  */
 const TOGGLE_TAIL_RE = /\s{2,}Ultracode\s+(on|off)$/;
 const TOGGLE_LINE_RE = /^\s*Ultracode\s+(on|off)$/;
-const TOGGLE_HINT_TAIL_RE = /\s{2,}Tab to toggle$/;
+const TOGGLE_HINT_TAIL_RE = /\s{2,}Tab to toggle$/i;
 
-/** The session-only key. It can wrap onto the footer's second line on a narrow pane. */
-const SESSION_KEY_RE = /\bs for this\s+session only\b/;
+/**
+ * A screen that can commit for this session only, and the older one that cannot. Either can
+ * wrap onto the key line's second line on a narrow pane. The second is the old wording
+ * exactly, because what it unlocks is Enter: a screen matching neither is not driven at all.
+ */
+const SESSION_KEY_RE = /\b(?:s|enter) (?:to use|for) this session only\b/i;
+const ENTER_ONLY_RE = /\bEnter to confirm · Esc to cancel\b/;
 
 /**
  * @param {string} text raw `capture-pane` output
+ * Null also for a slider whose key line says nothing this file knows how to commit with.
+ *
  * @returns {null | {kind, levels, current, ultracode: boolean | null, sessionOnly: boolean}}
  *   `ultracode` is null when the screen draws no toggle, as on the older layout, where
  *   `ultracode` is one of the `levels` instead.
  */
 export function parseEffortDialog(text) {
-  const lines = text.split('\n').map((l) => l.replace(/\s+$/, ''));
-  const footerAt = lines.findLastIndex((l) => FOOTER_RE.test(l));
+  const lines = cutDeadComposer(text).split('\n').map((l) => l.replace(/\s+$/, ''));
+  const footerAt = lines.findLastIndex((l) => KEYS_RE.test(l));
   if (footerAt < 0) return null;
   const titleAt = lines.slice(0, footerAt).findLastIndex((l) => TITLE_RE.test(l));
   if (titleAt < 0) return null;
@@ -125,13 +144,15 @@ export function parseEffortDialog(text) {
   }
 
   const footer = lines.slice(footerAt, footerAt + 2).map((l) => l.trim()).join(' ');
+  const sessionOnly = SESSION_KEY_RE.test(footer);
+  if (!sessionOnly && !ENTER_ONLY_RE.test(footer)) return null;
 
   return {
     kind: 'effort',
     levels: levels.map((l, i) => ({ id: l.id, index: i, current: l.id === current.id })),
     current: current.id,
     ultracode,
-    sessionOnly: SESSION_KEY_RE.test(footer),
+    sessionOnly,
   };
 }
 
@@ -154,9 +175,9 @@ export function nudgeToward(box, wanted) {
 }
 
 /**
- * The key that commits, and what it changes. `s` when the screen offers it, because it
- * writes nothing to disk. Otherwise `Enter`, which on the older screen is the only key
- * that commits, and which writes a default for every new session.
+ * The key that commits, and what it changes. `s` wherever the screen can commit for this
+ * session only, because it writes nothing to disk. Otherwise `Enter`, which on the older
+ * screen is the only key that commits, and which writes a default for every new session.
  *
  * @returns {{key: 's' | 'Enter', scope: string}}
  */

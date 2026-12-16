@@ -1,0 +1,23 @@
+  ⎿  Running… (23s)
+     (ctrl+b twice to run in background)
+
+✻ Harmonizing… (25s · ↓ 121 tokens)
+
+────────────────────────────────────────────────────────────────────────────────
+  Switch model?
+  Your next response will be slower and use more tokens
+
+  This conversation is cached for the current model. Switching to Sonnet 5.5
+  means the full history gets re-read.
+
+  ❯ 1. Yes, switch to Sonnet 5.5
+    2. No, go back
+
+  enter to confirm · esc to cancel
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  alpha (main) | Haiku 5.5 | ctx: 11%                                Cancelled
+  ⏵⏵ auto mode on                                                          /rc
+

@@ -149,7 +149,7 @@ question box is `dialog` + `question`, not `needs-decision`.
   [→](docs/traps/pane-parsers.md#the-footers-rotating-slot)
 - `server/context-figures.js` · `server/sessions.js` · `server/tmux.js` — **A narrow pane cuts the footer off mid-number, so a row's `ctx` comes from the status-line payload…**
   [→](docs/traps/pane-parsers.md#a-cut-off-footer)
-- `server/effort.js` · `web/app.js` · `test/fixtures/dialog-effort-v296*.txt` — **v2.1.296 put the Ultracode toggle on the track's own line…**
+- `server/effort.js` · `web/app.js` · `test/fixtures/dialog-effort-v{296,350}*.txt` — **v2.1.296 put the Ultracode toggle on the track's own line, and v2.1.350 reworded the keys…**
   [→](docs/traps/pane-parsers.md#the-effort-slider)
 - `server/tmux.js` · `server/sessions.js` — **`bypass permissions` is on the mode line but is not a mode.**
   [→](docs/traps/pane-parsers.md#bypass-permissions-is-not-a-mode)
@@ -157,7 +157,7 @@ question box is `dialog` + `question`, not `needs-decision`.
   [→](docs/traps/pane-parsers.md#modes-only-cycle)
 - `server/tmux.js` — **Sending is two paths.**
   [→](docs/traps/pane-parsers.md#sending-is-two-paths)
-- `server/tmux.js` · `test/fixtures/dialog-*.txt` — **A modal makes a session look idle**
+- `server/tmux.js` · `server/box-over-composer.js` · `test/fixtures/dialog-*.txt` — **A modal makes a session look idle, and one opened mid-work is drawn over a composer that takes no keys**
   [→](docs/traps/pane-parsers.md#a-modal-makes-a-session-look-idle)
 - `server/plan.js` · `web/app.js` — **The plan-approval box inverts the option-2 rule.**
   [→](docs/traps/pane-parsers.md#the-plan-approval-box)
@@ -177,7 +177,7 @@ question box is `dialog` + `question`, not `needs-decision`.
   [→](docs/traps/pane-parsers.md#never-submit-a-multi-select-unread)
 - `server/permission.js` · `server/question.js` · `server/plan.js` · `server/model.js` · `server/effort.js` · `web/trust-gate.js` · `server/ghost.js` — **Five screens, five parsers, and they must keep refusing each other's boxes.**
   [→](docs/traps/pane-parsers.md#five-screens-five-parsers)
-- `server/model.js` · `test/fixtures/dialog-model-*.txt` — **In `/model`, a digit *commits*, and commits as the global default.**
+- `server/model.js` · `server/own-box.js` · `test/fixtures/dialog-model-*.txt` — **In `/model`, a digit *commits*, and commits as the global default; and a box the panel opened is closed whether or not it can be read.**
   [→](docs/traps/pane-parsers.md#the-model-picker)
 
 ### Exposure

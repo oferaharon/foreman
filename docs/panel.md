@@ -1629,8 +1629,9 @@ sending, and refuses if the label behind the number has moved since the page dre
 ### Choosing a model
 
 The model name under the composer is a button. Press it and the panel opens the real
-`/model` dialog in that session and draws what it actually says — the five rows with their
-own blurbs, the current one ticked. Pick one and it applies to **that session only**.
+`/model` dialog in that session and draws what it actually says — its numbered rows with their
+own blurbs, the current one ticked. The models Claude Code folds under *More models* are not in
+the menu: unfolding them takes an Enter, which the panel never presses in that box. Pick one and it applies to **that session only**.
 
 The dialog staying open in the terminal while the menu is open in the browser is the point:
 the panel is a remote control for that box, not a copy of it. Dismissing the menu Escapes
@@ -1654,12 +1655,11 @@ panel answers it, because the click already said switch, and it says so afterwar
 under the composer reads *history re-read on the next message*. It checks first that the box
 names the model you clicked; anything else and it Escapes back out and changes nothing.
 
-**On a short pane the dialog is not five rows.** Below about 25 lines Claude Code draws it
-as a three-row scrolling window instead — `↑`/`↓` markers where the highlight goes and a
-`… +2 models` row counting what is off screen. That is not an exotic size: the pane header's
-*attach a Terminal* button opens a default macOS Terminal window, which is 80×23, so the
-picker collapses the moment you attach one. It is **height, not width** — the same box at
-220 columns and 23 rows collapses identically, and at 220×50 it does not.
+**On a short pane the dialog is not the whole list.** Claude Code draws a scrolling window
+instead, with a count of what is off screen. How short depends on the version: older ones
+collapse to three rows at 80×23, which is the size the pane header's *attach a Terminal* button
+opens, and v2.1.350 fits the list there unless the session is working, when it shows one row.
+It is **height, not width**.
 
 The menu still offers every model. Opening it walks the highlight round the list with arrow
 keys, reading the pane after each press, and puts it back where it found it — arrows are the
@@ -1667,16 +1667,17 @@ two keys in that dialog that cannot commit anything, and the list wraps, so one 
 reaches every row. Picking a row that is off screen steps toward it the same way.
 
 And the panel can always close the box, even one it cannot read. Whether it may *drive* the
-picker and whether there is a picker to get **out of** are different questions: the second is
-answered by the heading and the footer alone, so a layout the parser has never met is
-Escaped rather than abandoned. It used to be abandoned, and the session then sat behind its
-own picker with the composer refusing to send until somebody pressed Esc in the terminal.
+picker and whether there is a picker to get **out of** are different questions. The second is
+answered by whether the composer is there: the panel typed the command into one, so if it has
+gone, what is in its place is the panel's to close, whatever it says. A layout the parser has
+never met is Escaped, and the note under the composer says so. `/effort` follows the same rule.
+Nothing is pressed when no box is open, because Esc would then interrupt the session.
 
 ### Choosing an effort level
 
 The effort level sits beside the model and works the same way on current Claude Code: a
-pick is **for this session only**. Since v2.1.296, `/effort` offers `s for this session
-only`, and the panel commits with it. `s` writes nothing to disk, while `Enter` saves a
+pick is **for this session only**. Since v2.1.296, `/effort` offers `s` for this session
+only, and the panel commits with it. `s` writes nothing to disk, while `Enter` saves a
 default for every new session (`modelSettings.<model>.effortLevel`). Both were measured.
 An older Claude Code offers no `s`, and its Enter is the only way to commit, so on that
 screen the menu says the pick will be a default for new sessions *before* you choose.
