@@ -3555,14 +3555,14 @@ async function openSnapshot() {
     termCap.className = 'field-check';
     const term = document.createElement('input');
     term.type = 'checkbox';
-    term.checked = true;
+    term.checked = false;
     termCap.append(term, document.createTextNode('Open a Terminal window for each'));
 
     const termHint = document.createElement('p');
     termHint.className = 'field-hint';
     termHint.textContent =
-      `${plan.start} window${plan.start === 1 ? '' : 's'}. Unticked, they run in tmux only — ` +
-      'nothing to attach to if one comes up in a state the panel can’t read.';
+      'Left unticked, sessions run in tmux only; open a Terminal on any of them later from its ' +
+      `header button. Ticked, this opens ${plan.start} window${plan.start === 1 ? '' : 's'}.`;
     if (plan.start) body.append(termCap, termHint);
 
     const backBtn = button('back');

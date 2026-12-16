@@ -505,8 +505,9 @@ A sleeper is never started by a restore (only Wake does that, and it brings the 
 back), so it isn't in the button's count (`restorePlan` in `web/snapshot-drift.js`); a line
 under the list says how many are asleep and, when the rail's awake-only toggle is hiding
 them, that they are still there. With nothing left to start the button says so and stays off. A folder renamed
-since the save fails on its own line and doesn't take the others with it. Untick **open a
-Terminal window for each** and they run in tmux only.
+since the save fails on its own line and doesn't take the others with it. **Open a Terminal
+window for each** starts unticked, so they run in tmux only; tick it for a window each, or
+open one later from a session's header button.
 
 A snapshot holds each session's launch folder, its label, and whether it was started with
 permissions skipped. What it deliberately doesn't hold:
