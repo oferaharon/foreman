@@ -194,6 +194,14 @@ export async function capturePane(paneId, lines = 40) {
 }
 
 /**
+ * The same screen with its colours (`-e`), for `box.js` alone: there the cursor is sometimes
+ * only a colour. Kept apart from `capturePane` so no parser above ever meets an ANSI byte.
+ */
+export async function captureStyled(paneId, lines = 24) {
+  return tmux(['capture-pane', '-pe', '-t', paneId, '-S', `-${lines}`]);
+}
+
+/**
  * The suggestion Claude Code is offering in this pane's composer, or `null` for none.
  *
  * A second capture, and deliberately so. The dim attribute is the only thing that tells a
@@ -830,6 +838,12 @@ export async function sendText(paneId, text, { submit = true } = {}) {
 /** Named keys — Escape to interrupt, arrows/Enter to answer a permission prompt. */
 export async function sendKeys(paneId, ...keys) {
   await tmux(['send-keys', '-t', paneId, ...keys]);
+}
+
+/** One named key into a pane that is still running Claude — `box.js`'s only way to press. */
+export async function pressKey(paneId, key) {
+  await assertClaudePane(paneId);
+  await sendKeys(paneId, key);
 }
 
 /**

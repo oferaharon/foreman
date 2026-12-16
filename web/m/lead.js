@@ -1009,15 +1009,16 @@ function useGhost(text) {
 function renderCard(session) {
   const el = view.el;
   const sig = session
-    ? JSON.stringify([session.prompt, session.plan, session.question, session.status, session.dialog])
+    ? JSON.stringify([session.prompt, session.plan, session.question, session.status, session.dialog, session.box?.id])
     : null;
   if (sig === view.cardSig) return;
   view.cardSig = sig;
 
   const stick = isNearBottom();
   const card = session ? buildCard(session) : null;
-  el.card.replaceChildren();
-  if (card) el.card.append(card);
+  // The box card keeps its node and patches itself, so it must not be taken out and put back:
+  // a button that leaves the page mid-tap loses the tap.
+  if (!card || el.card.firstChild !== card) el.card.replaceChildren(...(card ? [card] : []));
   el.card.hidden = !card || view.tab !== 'chat';
   // A card arriving takes the merge block off the screen with it — see `syncMergeSlot`.
   syncMergeSlot();

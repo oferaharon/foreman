@@ -1,0 +1,16 @@
+────────────────────────────────────────────────────────────────────────────────
+  Computer use needs macOS permissions
+
+
+   Device Control and Data Access: ✔ granted
+   Screen Recording: ✔ granted
+
+   In System Settings, turn on your terminal app, then select "Try again".
+   macOS may require you to restart Claude Code after granting Screen
+   Recording.
+
+   ❯ Open System Settings → Screen Recording
+     Try again
+
+
+  enter to confirm · esc to cancel

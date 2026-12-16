@@ -1,6 +1,7 @@
 import { marked } from '/vendor/marked.js';
 import { withBlankTargets } from './anchor-target.js';
 import { isTrustGate, buildTrustCard } from './trust-gate.js';
+import { createBoxCard, postBoxKey } from './box-card.js';
 import { step, alertText } from './notify.js';
 import { forgeMarkupFor } from './forge-mark.js';
 // The files modal's two halves that can be tested without a browser: which pill an entry
@@ -5346,7 +5347,7 @@ function renderRail() {
   const live = state.sessions.length;
   const busy = state.sessions.filter((s) => s.status === 'working').length;
   // Both kinds of "stopped, wants a word from you": a permission box, and a question.
-  const waiting = state.sessions.filter((s) => s.status === 'needs-decision' || s.question).length;
+  const waiting = state.sessions.filter((s) => s.status === 'needs-decision' || s.question || s.box).length;
   const unread = state.sessions.filter((s) => s.unread > 0).length;
   // Sleepers, as rail items. Never part of the four counts above, which are all about
   // sessions that are running — a sleeper is not live, cannot be busy, and by the sleep rule
@@ -15815,6 +15816,7 @@ function createPane(slot, host) {
       applyResizers();
       composerEl.autoGrow();
     } else {
+      renderBoxCard();
       renderQueue();
       renderBackgroundLine();
       renderGhostLine();
@@ -17135,6 +17137,7 @@ function createPane(slot, host) {
       clearBtn, clearLabel, handoverBtn, handoverLabel, termBtn, autoGrow,
     };
     lastComposerSig = composerSig(s);
+    renderBoxCard();
     renderAttachments();
     renderQueue();
     // Same shape as `renderQueue` above: the composer was just rebuilt, so whatever the
@@ -17150,6 +17153,42 @@ function createPane(slot, host) {
     paintTermButton();
     updateComposerHint();
     return wrap;
+  }
+
+  /** The card for a box the panel has no parser for, and the session it belongs to. */
+  let boxCard = null;
+
+  /**
+   * Draw `s.box` as text with its four keys, above everything else in the composer.
+   *
+   * On the roster beat and **never in `composerSig`**: the box's text changes with every
+   * cursor move, and a rebuild would take the textarea out from under whoever is typing. The
+   * node lives outside the composer's tree, so a rebuild for some other reason re-homes it
+   * rather than losing what it knows about a press in flight. `web/box-card.js` is the card.
+   */
+  function renderBoxCard() {
+    const s = current();
+    const inner = composerEl?.wrap.querySelector('.composer-inner');
+    if (!inner) return;
+    const box = s?.interactive ? s.box : null;
+
+    // `needs-decision` with nothing readable draws a note saying the panel cannot help, and
+    // for the moment this card is up that is not true.
+    const unread = inner.querySelector('.perm-unread');
+    if (unread) unread.hidden = Boolean(box);
+
+    if (!box) {
+      boxCard?.card.node.remove();
+      boxCard = null;
+      return;
+    }
+    if (boxCard?.id !== s.id) {
+      boxCard?.card.node.remove();
+      const id = s.id;
+      boxCard = { id, card: createBoxCard((key, shown) => postBoxKey(id, key, shown)) };
+    }
+    if (boxCard.card.node.parentNode !== inner) inner.prepend(boxCard.card.node);
+    boxCard.card.update(box);
   }
 
   /**
@@ -19190,6 +19229,9 @@ function createPane(slot, host) {
       // for every session opened in it afterwards. The card above says the rest.
       hint.className = 'composer-hint warn';
       hint.textContent = 'folder-trust gate — read it, then answer above; messages wait until you do';
+    } else if (s.box) {
+      hint.className = 'composer-hint warn';
+      hint.textContent = 'answer the box above — messages wait until you do';
     } else if (s.status === 'dialog') {
       // The one the panel used to miss entirely: nothing is running, so this read as
       // `idle`, and the message went into the picker.

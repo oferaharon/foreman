@@ -76,7 +76,8 @@ export function needsKind(s) {
   if (s.plan) return 'plan';
   if (s.question) return 'question';
   if (s.prompt) return 'permission';
-  if (s.status === 'needs-decision') return 'blocked';
+  // `box` is any other box the panel has no parser for, shown as text (`server/box.js`).
+  if (s.status === 'needs-decision' || s.box) return 'blocked';
   return null;
 }
 
@@ -152,7 +153,7 @@ const BODIES = {
   permission: 'Waiting on a permission prompt.',
   question: 'Claude is asking you something.',
   plan: 'A plan is ready for you to approve.',
-  blocked: 'Waiting on a box the panel could not read — answer it in the terminal.',
+  blocked: 'A box is open in the terminal and it needs an answer.',
   // Named rather than folded into `permission`, because what this one grants is not a call
   // but a folder: read, edit and execute, for every session opened there afterwards. Since
   // the 2026-09-19 ruling this notification is the thing that brings somebody to press it —
