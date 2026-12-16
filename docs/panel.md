@@ -487,7 +487,7 @@ after. `save now` replaces it; there is one slot.
 Under that status the box reads by purpose, in two labelled sections and a footer that only
 closes (nothing in this view is pending, so it says `close`, not `cancel`). **Bench** holds
 `save now` and `restore…`, with the line about what a restore brings back — fresh, same
-folders, names and groups, anything already running left alone — beside them rather than
+folders, names and groups, anything already running or asleep left alone — beside them rather than
 above every button. **Restart** holds `relaunch all…` alone, under its own rule, in the red
 outline the bin's `close it` wears, because it is the one control in the box that ends
 sessions, with its one-line why next to it. At most one bench button is primary, and which
@@ -499,8 +499,12 @@ neither when the save matches what's running. `restore…` stays off while nothi
 The box scrolls once it is taller than the window, rather than clipping its footer.
 
 `restore…` shows exactly what it is about to start before it starts anything, with
-anything already running greyed out and marked, and each row ticks over — *started*,
-*failed*, *already running* — as the sessions come up one at a time. A folder renamed
+anything already running or asleep greyed out and marked, and each row ticks over —
+*started*, *failed*, *already running*, *asleep* — as the sessions come up one at a time.
+A sleeper is never started by a restore (only Wake does that, and it brings the conversation
+back), so it isn't in the button's count (`restorePlan` in `web/snapshot-drift.js`); a line
+under the list says how many are asleep and, when the rail's awake-only toggle is hiding
+them, that they are still there. With nothing left to start the button says so and stays off. A folder renamed
 since the save fails on its own line and doesn't take the others with it. Untick **open a
 Terminal window for each** and they run in tmux only.
 

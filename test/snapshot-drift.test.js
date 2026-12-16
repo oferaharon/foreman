@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { driftRows, snapshotPrimary } from '../web/snapshot-drift.js';
+import { ASLEEP_SKIP } from '../server/snapshot.js';
+import { asleepNote, driftRows, restorePlan, snapshotPrimary, stepWord } from '../web/snapshot-drift.js';
 
 /*
  * The snapshot box's drift lists, run in plain Node. The shapes are the ones the box really
@@ -109,4 +110,43 @@ test('a save holding no sessions never makes restore primary', () => {
 test('a malformed answer is read as nothing saved', () => {
   assert.equal(snapshotPrimary(undefined), 'save');
   assert.equal(snapshotPrimary({ savedAt: 1, sessions: 'nope', live: null, drift: null }), null);
+});
+
+/* ---- the `restore…` view: what a press would really do ---- */
+
+test('a sleeper is not offered as a session to start', () => {
+  const entries = [...saved, { folder: '/work/gamma', slug: 'master', tmuxSession: 'cc-gamma-master' }];
+  const plan = restorePlan(entries, { live: ['cc-alpha-main'], asleep: [{ name: 'cc-beta-main' }] });
+  assert.deepEqual(plan.rows.map((r) => r.state), ['live', 'asleep', 'start']);
+  assert.equal(plan.start, 1);
+  assert.equal(plan.asleep, 1);
+});
+
+test('after a reboot with the whole bench asleep or up, there is nothing to start', () => {
+  const plan = restorePlan(saved, { live: ['cc-alpha-main'], asleep: [{ name: 'cc-beta-main' }] });
+  assert.equal(plan.start, 0);
+});
+
+test('running beats asleep, the server’s own precedence, and an unnamed entry is started', () => {
+  const plan = restorePlan([saved[0], { folder: '/work/beta', tmuxSession: null }], {
+    live: ['cc-alpha-main'],
+    asleep: [{ name: 'cc-alpha-main' }, { name: null }, null],
+  });
+  assert.deepEqual(plan.rows.map((r) => r.state), ['live', 'start']);
+  assert.deepEqual(restorePlan(undefined, { live: null, asleep: null }), { rows: [], start: 0, asleep: 0 });
+});
+
+test('the sleepers’ line: silent at none, and names the toggle only while it hides them', () => {
+  assert.equal(asleepNote(0, true), '');
+  assert.match(asleepNote(1), /^1 is asleep/);
+  assert.match(asleepNote(27), /^27 are asleep/);
+  assert.doesNotMatch(asleepNote(27), /hiding/);
+  assert.match(asleepNote(27, true), /hiding sleeping sessions/);
+});
+
+test('a skipped step says which skip it was', () => {
+  assert.equal(stepWord({ state: 'skipped', reason: ASLEEP_SKIP }), 'asleep');
+  assert.equal(stepWord({ state: 'skipped' }), 'already running');
+  assert.equal(stepWord({ state: 'started' }), 'started');
+  assert.equal(stepWord({ state: 'failed', error: 'x' }), 'failed');
 });

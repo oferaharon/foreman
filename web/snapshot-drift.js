@@ -16,7 +16,8 @@
  * drifted, and leaving it out would make the list disagree with the count above it.
  *
  * `snapshotPrimary` below reads the same answer for one more thing: which of the box's two
- * bench buttons is the primary one.
+ * bench buttons is the primary one. `restorePlan`, `asleepNote` and `stepWord` are the
+ * `restore…` view's half: what a press would really do with each saved entry.
  *
  * DOM-free, the way `web/files-new.js` and `web/group-summary.js` are, so
  * `test/snapshot-drift.test.js` runs it in plain Node.
@@ -80,4 +81,52 @@ export function snapshotPrimary(snap) {
   if (saved && (!running || missing)) return 'restore';
   if (!snap?.savedAt || missing || extra) return 'save';
   return null;
+}
+
+/**
+ * What `restore…` would do with each saved entry, in the save's order — the same three-way
+ * split `restoreSessions` makes on the server, in the same precedence: a name already up is
+ * left alone, a name that belongs to a sleeper is left alone, anything else is started.
+ *
+ * The sleepers are why this exists. A restore skips them (only Wake restarts one), so a box
+ * that knew only `live` offered to start every one of them and then started nothing — after
+ * a reboot with most of the bench asleep, that was the whole list.
+ *
+ * @param {Array<{tmuxSession?: string|null}>} entries the saved bench
+ * @param {{live?: string[], asleep?: Array<{name?: string}>}} now `GET /api/snapshot`'s
+ *        `live`, and the roster frame's `asleep` records
+ * @returns {{rows: Array<{entry: object, state: 'live'|'asleep'|'start'}>,
+ *            start: number, asleep: number}}
+ */
+export function restorePlan(entries, { live = [], asleep = [] } = {}) {
+  const up = new Set(Array.isArray(live) ? live : []);
+  const sleeping = new Set((Array.isArray(asleep) ? asleep : []).map((r) => r?.name).filter(Boolean));
+  const rows = (Array.isArray(entries) ? entries : []).filter(Boolean).map((entry) => {
+    const name = entry.tmuxSession;
+    return { entry, state: name && up.has(name) ? 'live' : name && sleeping.has(name) ? 'asleep' : 'start' };
+  });
+  const count = (state) => rows.filter((r) => r.state === state).length;
+  return { rows, start: count('start'), asleep: count('asleep') };
+}
+
+/**
+ * The line under the list about the sleepers in it, or `''` when there are none. `hidden` is
+ * the rail's awake-only toggle: with it on, "wake it from its row" points at rows that are
+ * not drawn, so the line says where they went.
+ */
+export function asleepNote(count, hidden = false) {
+  if (!(count > 0)) return '';
+  const one = count === 1;
+  return (
+    `${count} ${one ? 'is' : 'are'} asleep, not lost — a restore leaves ${one ? 'it' : 'them'} alone. ` +
+    `Wake ${one ? 'it from its row' : 'each from its row'} and it comes back with its conversation.` +
+    (hidden ? ' The rail is hiding sleeping sessions: the crossed-out moon at its top shows them.' : '')
+  );
+}
+
+/** A restore step's word in its row. A skip with a reason is a sleeper (`ASLEEP_SKIP`). */
+export function stepWord(step) {
+  if (step?.state === 'started') return 'started';
+  if (step?.state === 'skipped') return step.reason ? 'asleep' : 'already running';
+  return 'failed';
 }
