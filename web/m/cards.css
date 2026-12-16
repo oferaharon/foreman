@@ -598,3 +598,55 @@
   overflow-wrap: anywhere;
 }
 
+/* ============================================================ any other box === */
+
+/*
+ * A box the panel has no parser for (`web/box-card.js`), inside an ordinary `.m-card`. The
+ * desktop's copy of these rules is in `web/styles.css`, which this page does not load.
+ *
+ * The lines wrap, unlike `.m-card-detail`: Enter answers what is on this card, so none of
+ * it may sit off the right-hand edge of a phone.
+ */
+.termbox { display: flex; flex-direction: column; gap: 0.6rem; }
+.termbox[hidden], .termbox [hidden] { display: none; }
+
+.termbox-head {
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--decision);
+}
+
+.termbox-screen {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--code-bg);
+  border-radius: 6px;
+  padding: 0.5rem 0.6rem;
+  max-height: 34vh;
+  max-height: 34dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.termbox-line { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.5em; }
+.termbox-line.is-drawn { white-space: pre; overflow: hidden; }
+
+.termbox-note { font-family: var(--mono); font-size: 0.7rem; color: var(--ink-muted); }
+.termbox-err { font-family: var(--mono); font-size: 0.74rem; color: var(--decision); }
+
+.termbox-keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; }
+.termbox-key {
+  min-height: 48px;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--ink);
+  background: var(--surface-sunk);
+  border: 1px solid var(--rule-strong);
+  border-radius: 8px;
+}
+.termbox-key:active { background: var(--accent-soft); }
+.termbox-key:disabled { opacity: 0.45; cursor: default; }

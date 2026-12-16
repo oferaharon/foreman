@@ -179,6 +179,8 @@ question box is `dialog` + `question`, not `needs-decision`.
   [→](docs/traps/pane-parsers.md#five-screens-five-parsers)
 - `server/model.js` · `test/fixtures/dialog-model-*.txt` — **In `/model`, a digit *commits*, and commits as the global default.**
   [→](docs/traps/pane-parsers.md#the-model-picker)
+- `server/box.js` · `web/box-card.js` · `test/fixtures/box-*.txt` — **A box nobody parses is shown as text, and plain text does not say where the cursor is…**
+  [→](docs/traps/pane-parsers.md#a-box-shown-as-text)
 
 ### Exposure
 

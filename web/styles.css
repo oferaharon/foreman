@@ -5419,6 +5419,64 @@ button.bg-agent:focus-visible { outline: 2px solid var(--accent); outline-offset
 .perm-opt.deny:hover:not(:disabled) { border-color: var(--decision); color: var(--decision); }
 
 /*
+ * A box the panel has no parser for, as text with four keys (`web/box-card.js`). The phone
+ * has its own copy of these rules in `web/m/cards.css`; it loads none of this file.
+ *
+ * Lines wrap rather than scroll sideways: Enter answers what is on this card, so none of it
+ * may be off the right-hand edge.
+ */
+.termbox {
+  border: 1px solid var(--decision);
+  border-left-width: 2px;
+  border-radius: 4px;
+  background: var(--surface);
+  padding: 0.75rem 0.9rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.termbox[hidden], .termbox [hidden], .perm-unread[hidden] { display: none; }
+
+.termbox-head {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--decision);
+}
+
+.termbox-screen {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--ground);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 0.5rem 0.7rem;
+  max-height: min(24rem, 45vh);
+  overflow: auto;
+}
+.termbox-line { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.5em; }
+.termbox-line.is-drawn { white-space: pre; overflow: hidden; }
+
+.termbox-note { font-family: var(--mono); font-size: 0.7rem; color: var(--ink-muted); }
+.termbox-err { font-family: var(--mono); font-size: 0.72rem; color: var(--decision); }
+
+.termbox-keys { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.termbox-key {
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  color: var(--ink);
+  border: 1px solid var(--rule-strong);
+  border-radius: 3px;
+  padding: 0.42rem 0.9rem;
+  min-width: 4.5rem;
+}
+.termbox-key:hover:not(:disabled) { background: var(--surface-sunk); }
+.termbox-key:disabled { opacity: 0.45; cursor: default; }
+
+/*
  * Every yes that costs more than the call in front of you: `don't ask again`, `allow all
  * edits during this session`, `allow reading from /private/tmp from this project`, and
  * `switch to auto mode` — which does not widen a rule, it ends the asking.

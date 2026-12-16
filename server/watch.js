@@ -15,6 +15,10 @@ import { humanName } from './human-name.js';
 
 export const NUDGE_MARK = '[room]';
 
+/** What a blocked session is holding, for a room line. A box is never quoted, only counted. */
+const blockedOn = (s) =>
+  s.question ? 'a question' : s.plan ? 'plan approval' : s.box ? 'a box only a person can answer' : 'a permission prompt';
+
 /**
  * `human` is injected rather than imported for the same reason everything else here is:
  * nothing in this module may reach for the world on its own. It takes a repo, because the
@@ -128,7 +132,7 @@ export function createTeamWatch({ registry, tasks, room, queue, readTeam, human 
       // whole family into one word before comparing, or a worker on a question box never
       // produces a "blocked" line at all (measured — it didn't).
       const status =
-        live.status === 'needs-decision' || live.question || live.plan || live.prompt
+        live.status === 'needs-decision' || live.question || live.plan || live.prompt || live.box
           ? 'blocked'
           : live.status;
       const rec = seen.get(t.id);
@@ -143,7 +147,7 @@ export function createTeamWatch({ registry, tasks, room, queue, readTeam, human 
         const stuckMs = stuckMsFor.get(t.repo);
         if (!rec.notified && now - rec.since > stuckMs) {
           if (status === 'blocked') {
-            const what = live.question ? 'a question' : live.plan ? 'plan approval' : 'a permission prompt';
+            const what = blockedOn(live);
             rec.notified = true;
             postSystem(
               t.repo, t.id,
@@ -175,7 +179,7 @@ export function createTeamWatch({ registry, tasks, room, queue, readTeam, human 
       if (prev === undefined && status !== 'blocked') continue;
 
       if (status === 'blocked') {
-        const what = live.question ? 'a question' : live.plan ? 'plan approval' : 'a permission prompt';
+        const what = blockedOn(live);
         postSystem(t.repo, t.id, `${who(t)} ${t.id} is blocked on ${what}.`, { now });
       } else if (prev === 'blocked') {
         postSystem(t.repo, t.id, `${who(t)} ${t.id} is unblocked and running again.`, { now });

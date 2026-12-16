@@ -55,6 +55,7 @@ test('a question box is recognised by its own field, not by its status', () => {
   // written on `status` alone would notify for every other box and stay silent for this one.
   assert.equal(needsKind(idle({ status: 'dialog', question: { options: [] } })), 'question');
   assert.equal(needsKind(idle({ status: 'dialog' })), null, 'a picker somebody opened is not a summons');
+  assert.equal(needsKind(idle({ status: 'dialog', box: { id: 'a' } })), 'blocked', 'a box only a person can answer is');
 });
 
 test('needs-decision with nothing readable behind it still counts', () => {

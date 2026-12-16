@@ -113,6 +113,13 @@ test('a question box and a bare needs-decision both read as blocked', () => {
   ]);
 });
 
+test('a box nobody can read is a block too, and the room never quotes it', () => {
+  const h = harness();
+  h.worker('b', 'working', { status: 'dialog', dialog: 'Secret heading', box: { id: 'a', lines: ['Secret heading'] } });
+  h.watch.tick({ now: T0 });
+  assert.deepEqual(h.roomTexts(), ['Worker b is blocked on a box only a person can answer.']);
+});
+
 test('the same status never posts twice, and unblocking posts once', () => {
   const h = harness();
   const live = h.worker('t1', 'working', { status: 'needs-decision' });

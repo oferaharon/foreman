@@ -65,6 +65,7 @@
 
 import { isTrustGate, trustPath, gateSentences, trustOption } from '../trust-gate.js';
 import { withBlankTargets } from '../anchor-target.js';
+import { createBoxCard, postBoxKey } from '../box-card.js';
 
 /**
  * One live node per session, keyed by id.
@@ -73,7 +74,10 @@ import { withBlankTargets } from '../anchor-target.js';
  * is dropped the moment its session stops blocking, which is also what stops a stale
  * disabled card coming back if the same box reopens.
  *
- * @type {Map<string, {sig: string, node: HTMLElement}>}
+ * `update` is the box card's alone: its text moves with the cursor, so it patches itself
+ * instead of being rebuilt (`web/box-card.js`).
+ *
+ * @type {Map<string, {sig: string, node: HTMLElement, update?: (box: object) => void}>}
  */
 const live = new Map();
 
@@ -92,7 +96,20 @@ export function buildCard(session) {
 
   const sig = signature(session, kind);
   const held = live.get(session.id);
-  if (held && held.sig === sig) return held.node;
+  if (held && held.sig === sig) {
+    held.update?.(session.box);
+    return held.node;
+  }
+
+  if (kind === 'box') {
+    const { id } = session;
+    const card = createBoxCard((key, shown) => postBoxKey(id, key, shown));
+    const wrap = shell('m-card is-box');
+    wrap.append(card.node);
+    card.update(session.box);
+    live.set(id, { sig, node: wrap, update: card.update });
+    return wrap;
+  }
 
   const node = build(session, kind);
   live.set(session.id, { sig, node });
@@ -116,6 +133,8 @@ function classify(s) {
   if (s.plan && s.interactive) return 'plan';
   if (s.question && s.interactive) return 'question';
   if (s.prompt && s.interactive) return 'permission';
+  // Any other box, as its own text with four keys. The server decides which qualify.
+  if (s.box && s.interactive) return 'box';
   // A box we could not read, or one we can read and will not touch. `dialog` covers the
   // pickers: /model, /effort, /config, /resume. `needs-decision` with nothing behind it is
   // the `Switch model?` confirm's shape.
@@ -192,6 +211,8 @@ function signature(s, kind) {
         p.options.map(opt).join(','),
       ].join('|');
     }
+    case 'box':
+      return 'box'; // its text is patched, never a reason to rebuild
     default:
       return ['opaque', s.status, s.dialog || ''].join('|');
   }
@@ -773,8 +794,9 @@ function hatches(s, q, card, err) {
  * commits with `s`. A phone has no business doing either, and the dialog is already open
  * in front of whoever opened it.
  *
- * **Anything else** — most likely `Switch model?`, which is `needs-decision` with no
- * prompt behind it, the same shape the trust gate was documented as having and does not.
+ * **Anything else** the server will not offer as a box card: `Switch model?`, which is
+ * `needs-decision` with no prompt behind it, the bypass-permissions startup warning, and any
+ * box in the second or two before it has lasted long enough to be believed.
  */
 function opaqueCard(s) {
   const card = shell('m-card is-refusal');

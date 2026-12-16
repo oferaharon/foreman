@@ -1594,6 +1594,22 @@ line: Claude Code hands it to the status-line command, the wrapper posts it to `
 `server/context-figures.js` keeps it per conversation, so it survives a box and a pane too
 narrow to draw it. The footer is read for it only where no such post has arrived.
 
+### Any other box
+
+Claude Code has boxes the panel has no parser for — `/mcp`, `/resume`, computer use asking for
+macOS permissions, whatever the next release adds. For all of them there is one card, on the
+desktop and the phone: the box's text as the terminal draws it, and **up, down, Enter, Esc**.
+The card follows the terminal, so pressing down moves the `❯` you see; the session's row wears
+the red stripe and you get the notification, as for any other box. It appears once the box has
+been up for a couple of seconds. The server re-reads the terminal before every press: Enter
+goes only if the box is exactly the one you were looking at, cursor included, and the other
+three only if that box is still open — otherwise it says so, presses nothing, and shows you
+what is there now. Where a box marks two rows at once (`/memory` does), Enter is off, because
+the text cannot say which one it would take. There are no digits and no typing, nothing is
+pressed on its own, and no lead has a tool for it. Left to the terminal, as before: `/model`,
+`/effort` and `Switch model?`, where Enter can change the default for every session, and the
+bypass-permissions startup warning (`server/box.js`, `web/box-card.js`).
+
 ### Approving a plan
 
 Leaving plan mode puts up a box the panel used to shrug at — *"blocked, but the prompt
