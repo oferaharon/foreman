@@ -271,7 +271,7 @@ binding, and the same Terminal window attached at the end.
 **What model it starts on.** Every session the panel starts — from `+ new`, `⧉`, a
 restore, relaunch all, a restart from the bin, and a team lead — is launched with
 `--model <id>`, the **launch model** in the settings box (the gear in the rail head),
-**Opus 5.5** unless you pick another. It is the panel's own choice rather than Claude Code's
+**Opus 5.6** unless you pick another. It is the panel's own choice rather than Claude Code's
 default because that default moves, and because a session resumed with its conversation
 otherwise comes back on whatever model it was last answering on, whatever
 `~/.claude/settings.json` says (measured; see
@@ -2448,7 +2448,7 @@ default. Everything else in the room is machinery and stays `system`.
 **Every session the panel launches starts on an explicit model.** `+ new`, `⧉`, snapshot
 restore, relaunch all, restart one and a team lead all pass `--model <launchModel>` — read
 from `config.json` at each launch, so no restart, defaulting to `DEFAULT_LAUNCH_MODEL`
-(Opus 5.5) and refusing an id `worker-models.js` does not list, aliases included. It is not
+(Opus 5.6 since the maintainer's ruling of 2026-12-21) and refusing an id `worker-models.js` does not list, aliases included. It is not
 an exposure key: a LAN peer may change it, as it may launch a session. Workers keep their own
 `--model` from `resolveWorkerModel`. The snapshot deliberately saves no per-session model.
 

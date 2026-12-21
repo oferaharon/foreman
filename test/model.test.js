@@ -15,6 +15,7 @@ import {
 import { parsePrompt } from '../server/permission.js';
 import { parseQuestion } from '../server/question.js';
 import { parsePlanPrompt } from '../server/plan.js';
+import { parseEffortDialog } from '../server/effort.js';
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const fixture = (name) => fs.readFileSync(path.join(FIXTURES, name), 'utf8');
@@ -593,5 +594,72 @@ test('the other parsers refuse every v2.1.350 picker', () => {
     assert.equal(parsePrompt(fixture(name)), null, `permission / ${name}`);
     assert.equal(parseQuestion(fixture(name)), null, `question / ${name}`);
     assert.equal(parsePlanPrompt(fixture(name)), null, `plan / ${name}`);
+  }
+});
+
+/* --------------------------------------------------------------- v2.1.354 --- */
+
+/*
+ * Opus 5.6 and Sonnet 5.6 (the maintainer's ruling of 2026-12-21: 5.6 replaces 5.5). Nothing
+ * in the picker's shape changed from v2.1.350; what changed is which versions it lists. The
+ * main rows now say 5.6 and the 5.5s moved under `More models`, so one box can carry both —
+ * which is the case `confirmNames` keeps a version as one word for. Real captures from fresh
+ * sessions in the sandbox's `alpha`, launched `--model claude-opus-5-6`, banner folder
+ * shortened as above; `-more-open` is the list after a human expanded `More models`, which
+ * the panel itself never does.
+ */
+const V354 = ['Default (recommended)', 'Opus 5.6', 'Fable 5.2', 'Sonnet 5.6', 'Haiku 5.5'];
+
+test('v2.1.354 reads as five models at 220, 70 and 80x23, with 5.6 on the main rows', () => {
+  for (const name of ['dialog-model-v354.txt', 'dialog-model-v354-narrow.txt', 'dialog-model-v354-short.txt']) {
+    const text = fixture(name);
+    assert.match(text, /s to use this session only · enter to save/, name);
+    const d = parseModelDialog(text);
+    assert.deepEqual(d.options.map((o) => o.label), V354, name);
+    assert.equal(d.currentIndex, 2, `${name} — launched on Opus 5.6`);
+    assert.equal(d.cursorIndex, 2, name);
+    assert.equal(d.cursorOnMore, false, name);
+    assert.equal(d.sessionOnly, true, name);
+    assert.deepEqual(d.options.map(footerModelName), ['Opus 5.6', 'Opus 5.6', 'Fable 5.2', 'Sonnet 5.6', 'Haiku 5.5'], name);
+  }
+});
+
+test('5.5 and 5.6 in one box are never taken for each other', () => {
+  const d = parseModelDialog(fixture('dialog-model-v354-more-open.txt'));
+  const byLabel = Object.fromEntries(d.options.map((o) => [o.label, o]));
+  assert.ok(byLabel['Opus 5.5'] && byLabel['Sonnet 5.5'], 'the expanded list carries both versions');
+  assert.equal(d.cursorOnMore, true);
+  assert.equal(d.sessionOnly, false, 'nothing is committed from the expand row');
+  for (const [target, right, wrong] of [
+    ['Opus 5.6', 'Opus 5.6', 'Opus 5.5'],
+    ['Opus 5.5', 'Opus 5.5', 'Opus 5.6'],
+    ['Sonnet 5.6', 'Sonnet 5.6', 'Sonnet 5.5'],
+    ['Sonnet 5.5', 'Sonnet 5.5', 'Sonnet 5.6'],
+  ]) {
+    assert.equal(confirmNames(target, byLabel[right]), true, `${target} names ${right}`);
+    assert.equal(confirmNames(target, byLabel[wrong]), false, `${target} is not ${wrong}`);
+  }
+  assert.equal(confirmNames('Opus 5', byLabel['Opus 5.6']), false);
+  // The default row's blurb names 5.6, so a 5.6 confirmation matches it and a 5.5 one does not.
+  assert.equal(confirmNames('Opus 5.6', d.options[0]), true);
+  assert.equal(confirmNames('Opus 5.5', d.options[0]), false);
+});
+
+test('the v2.1.354 confirmation reads Sonnet 5.6, and is not a permission prompt', () => {
+  const text = fixture('dialog-model-v354-confirm-narrow.txt');
+  const c = parseModelConfirm(text);
+  assert.equal(c.target, 'Sonnet 5.6');
+  assert.equal(confirmNames(c.target, { label: 'Sonnet 5.6', description: 'Most efficient for simpler tasks' }), true);
+  assert.equal(confirmNames(c.target, { label: 'Sonnet 5.5', description: 'Most efficient for simpler tasks' }), false);
+  assert.equal(parsePrompt(text), null);
+  assert.equal(parseModelDialog(text), null);
+});
+
+test('the other parsers refuse every v2.1.354 picker', () => {
+  for (const name of fs.readdirSync(FIXTURES).filter((f) => /^dialog-model-v354/.test(f))) {
+    assert.equal(parsePrompt(fixture(name)), null, `permission / ${name}`);
+    assert.equal(parseQuestion(fixture(name)), null, `question / ${name}`);
+    assert.equal(parsePlanPrompt(fixture(name)), null, `plan / ${name}`);
+    assert.equal(parseEffortDialog(fixture(name)), null, `effort / ${name}`);
   }
 });

@@ -157,11 +157,11 @@ test('a team.json written before the field existed reads as high, and keeps its 
   fs.mkdirSync(teamDir(repo), { recursive: true });
   fs.writeFileSync(
     path.join(teamDir(repo), 'team.json'),
-    JSON.stringify({ repo, defaultModel: 'claude-sonnet-5-5', maxWorkers: 2 }, null, 2),
+    JSON.stringify({ repo, defaultModel: 'claude-sonnet-5-6', maxWorkers: 2 }, null, 2),
   );
   const team = readTeam(repo);
   assert.equal(team.defaultEffort, 'high', 'the whole point: not the global xhigh');
-  assert.equal(team.defaultModel, 'claude-sonnet-5-5');
+  assert.equal(team.defaultModel, 'claude-sonnet-5-6');
   assert.equal(team.maxWorkers, 2);
 });
 
