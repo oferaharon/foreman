@@ -2295,7 +2295,10 @@ app.post('/api/team/dispatch', async (req, res) => {
   // before launch; what lands on it is what actually launched.
   let model;
   try {
-    model = resolveWorkerModel(req.body?.model ?? pending?.model, team?.defaultModel);
+    // A recorded model is a *stored* value, so a retired one reads as its successor
+    // (`readStoredModel`) — a task parked on Opus 5.5 starts on 5.6 rather than failing.
+    // An explicit `model` in this request is still refused if it is retired.
+    model = resolveWorkerModel(req.body?.model ?? readStoredModel(pending?.model), team?.defaultModel);
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }

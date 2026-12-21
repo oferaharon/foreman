@@ -98,7 +98,7 @@ stops, something is genuinely a judgement call.
 
 **What a worker runs on is two team defaults, and the lead's word against them.** The
 *model* is the lead's call per task, judged on its size and complexity; omitted, it is the
-team's worker model (Opus 5.5 unless you change it). The *effort* is the team's worker
+team's worker model (Opus 5.6 unless you change it). The *effort* is the team's worker
 effort — `high` unless you change it — and the lead departs from it only rarely, for one
 task, with a reason. Either departure is written into the room, which level or model and why,
 so you can see when the lead called it wrong; an unknown model or level fails the dispatch
@@ -730,8 +730,8 @@ a role handed to every *ordinary* session opened there. **Every role now carries
 `server/session-launch.js`) — the one thing in it is an allow rule for the panel's own
 `foreman` tools, spelled `mcp__foreman`, the bare whole-server form. See the classifier
 trap below for why. **And every role but a worker carries `--model <launchModel>`** — the
-panel's own launch model (`config.json`, a picker in the settings box, **Opus 5.5** by the
-maintainer's ruling of 2026-10-08), validated against `worker-models.js`; a worker's model
+panel's own launch model (`config.json`, a picker in the settings box, **Opus 5.6** — the
+maintainer's ruling of 2026-10-08, moved to 5.6 on 2026-12-21), validated against `worker-models.js`; a worker's model
 is the lead's per-task call and is never doubled.
 
 State lives outside every repo, under `~/.foreman/` (resolved, not fixed — see the trap
@@ -748,7 +748,7 @@ shown read-only, on the rule that a control the user cannot answer correctly sho
 a control — so nothing writes `setup` any more and a wrong command is a bug in detection), `dispatch.js` the worker's settings file, the one trust gate the panel ever
 answers, and `resolveWorkerModel` — the lead picks
 each worker's model per task, judged on size and complexity; omitted means the team's
-`defaultModel`, **Opus 5.5** since the maintainer's ruling of 2026-09-22, shown as a picker
+`defaultModel`, **Opus 5.6** (the maintainer's ruling of 2026-09-22, moved to 5.6 on 2026-12-21), shown as a picker
 in the team panel; a departure from the default
 requires a reason and gets a `system` room line saying which and why, so a human can see
 when the lead called it wrong; an unknown id fails the dispatch, which is what keeps
@@ -757,11 +757,13 @@ when the lead called it wrong; an unknown id fails the dispatch, which is what k
 and the names the picker draws, because `mcp/foreman.js` needs the same list for its
 `task_dispatch` description and cannot import `dispatch.js` without dragging `tmux.js` and
 the pane parsers into a stdio MCP child; `dispatch.js` re-exports all of it. `claude-opus-5`,
-`claude-sonnet-5` and `claude-fable-5` are **retired** (the maintainer's ruling of 2026-11-10):
+`claude-sonnet-5` and `claude-fable-5` are **retired** (the maintainer's ruling of 2026-11-10),
+and so are `claude-opus-5-5` and `claude-sonnet-5-5` (2026-12-21, when 5.6 replaced 5.5):
 display-only on `DISPLAY_MODEL_NAMES`, so old task records still draw them, but not launchable
 and refused when *named* — and a **stored** one (a `team.json`'s `defaultModel`, `launchModel`
-in `config.json`) is read as its successor (`RETIRED_MODEL_SUCCESSORS`, `readStoredModel`:
-`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-fable-5-2`, `[1m]` kept), on read only — no
+in `config.json`, a pending task's recorded `model`) is read as its successor
+(`RETIRED_MODEL_SUCCESSORS`, `readStoredModel`: `claude-opus-5-6`, `claude-sonnet-5-6`,
+`claude-fable-5-2`, one lookup and never a chain, `[1m]` kept), on read only — no
 file on disk is rewritten for it. **Effort is the same shape, and rarer** (`resolveWorkerEffort`, the
 maintainer's ruling of 2026-11-10): every worker, builder or planner, launches with
 `claude --effort <level>` at the team's `defaultEffort` — **`high`** unless set, which is

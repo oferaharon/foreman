@@ -36,6 +36,10 @@ import { modelLabel } from './worker-models.js';
  * table. A model not here is `null`, never a guess.
  */
 export const CONTEXT_WINDOWS = {
+  // MEASURED on 2.1.354: 1M bare and with `[1m]`, for both. (`/context` there reports a 400k
+  // auto-compact window on each — the account's own compaction setting, not the model's.)
+  'claude-opus-5-6': 1_000_000,
+  'claude-sonnet-5-6': 1_000_000,
   'claude-opus-5-5': 1_000_000,
   'claude-opus-5': 1_000_000,
   'claude-sonnet-5-5': 1_000_000,

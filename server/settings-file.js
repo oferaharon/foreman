@@ -80,7 +80,8 @@
  * **The third key, `launchModel`, is the one that is read at every launch rather than at
  * boot.** Every session the panel starts — `+ new`, `⧉`, snapshot restore, relaunch all,
  * restart one and a team lead — passes `--model <launchModel>`, defaulting to
- * `DEFAULT_LAUNCH_MODEL` (Opus 5.5, the maintainer's ruling of 2026-10-08). Workers are not
+ * `DEFAULT_LAUNCH_MODEL` (Opus 5.6 — the maintainer's ruling of 2026-10-08, moved to 5.6 on
+ * 2026-12-21). Workers are not
  * in that list: their model is the lead's per-task choice and the team's `defaultModel`.
  * It is not exposure and is not gated like it — a LAN peer may change it, the same as it
  * may launch a session — and it needs no restart, because `launchModelArgs`

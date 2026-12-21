@@ -206,7 +206,7 @@ test('the flags merge the MCP config and the settings, and never replace either'
     '--mcp-config', path.join(STATE, 'session-mcp.json'),
     '--settings', path.join(STATE, 'session-settings.json'),
     // No config.json in this state dir, so the launch model is the default.
-    '--model', 'claude-opus-5-5',
+    '--model', 'claude-opus-5-6',
   ]);
 
   // The measured one. `--mcp-config` merges; `--strict-mcp-config` turns it into a
@@ -245,19 +245,19 @@ const scratchConfig = (name, body) => {
   return file;
 };
 
-test('no config.json, or one without the key, launches on Opus 5.5', () => {
-  assert.deepEqual(mod.launchModelArgs({ file: scratchConfig('absent') }), ['--model', 'claude-opus-5-5']);
+test('no config.json, or one without the key, launches on Opus 5.6', () => {
+  assert.deepEqual(mod.launchModelArgs({ file: scratchConfig('absent') }), ['--model', 'claude-opus-5-6']);
   assert.deepEqual(
     mod.launchModelArgs({ file: scratchConfig('no-key', { bindHost: '127.0.0.1' }) }),
-    ['--model', 'claude-opus-5-5'],
+    ['--model', 'claude-opus-5-6'],
   );
 });
 
 test('a chosen model is what the next launch passes — read afresh, no restart', () => {
-  const file = scratchConfig('chosen', { launchModel: 'claude-sonnet-5-5' });
-  assert.deepEqual(mod.launchModelArgs({ file }), ['--model', 'claude-sonnet-5-5']);
-  fs.writeFileSync(file, JSON.stringify({ launchModel: 'claude-opus-5-5[1m]' }));
-  assert.deepEqual(mod.launchModelArgs({ file }), ['--model', 'claude-opus-5-5[1m]']);
+  const file = scratchConfig('chosen', { launchModel: 'claude-sonnet-5-6' });
+  assert.deepEqual(mod.launchModelArgs({ file }), ['--model', 'claude-sonnet-5-6']);
+  fs.writeFileSync(file, JSON.stringify({ launchModel: 'claude-opus-5-6[1m]' }));
+  assert.deepEqual(mod.launchModelArgs({ file }), ['--model', 'claude-opus-5-6[1m]']);
 });
 
 test('an unknown model refuses the launch with the reason, rather than starting something nobody chose', () => {
@@ -266,14 +266,14 @@ test('an unknown model refuses the launch with the reason, rather than starting 
 });
 
 test('an unparseable config.json is settings that are not there — the default, as at boot', () => {
-  assert.deepEqual(mod.launchModelArgs({ file: scratchConfig('broken', '{ nope') }), ['--model', 'claude-opus-5-5']);
+  assert.deepEqual(mod.launchModelArgs({ file: scratchConfig('broken', '{ nope') }), ['--model', 'claude-opus-5-6']);
 });
 
 test('standaloneArgs reads the real config.json, and an unknown model there fails it before any file is written', async () => {
   const cfg = path.join(STATE, 'config.json');
   try {
-    fs.writeFileSync(cfg, JSON.stringify({ launchModel: 'claude-sonnet-5-5' }));
-    assert.deepEqual((await mod.standaloneArgs()).slice(-2), ['--model', 'claude-sonnet-5-5']);
+    fs.writeFileSync(cfg, JSON.stringify({ launchModel: 'claude-sonnet-5-6' }));
+    assert.deepEqual((await mod.standaloneArgs()).slice(-2), ['--model', 'claude-sonnet-5-6']);
 
     fs.writeFileSync(cfg, JSON.stringify({ launchModel: 'sonnet' }));
     fs.writeFileSync(path.join(STATE, 'session-brief.md'), 'untouched');

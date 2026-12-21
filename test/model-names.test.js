@@ -21,8 +21,8 @@ import { fileURLToPath } from 'node:url';
 // `dispatch.js` derives a directory from STATE_DIR at import time — a scratch one first,
 // `test/dispatch.test.js`'s reason. ESM hoists static imports, hence the dynamic ones.
 process.env.FOREMAN_STATE_DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'foreman-model-names-'));
-const { DISPLAY_MODEL_NAMES, WORKER_MODELS, WORKER_MODEL_NAMES, isKnownModel, modelLabel, workerModelNames, readStoredModel, RETIRED_MODEL_SUCCESSORS } =
-  await import('../server/worker-models.js');
+const WM = await import('../server/worker-models.js');
+const { DISPLAY_MODEL_NAMES, WORKER_MODELS, WORKER_MODEL_NAMES, isKnownModel, modelLabel, workerModelNames, readStoredModel, RETIRED_MODEL_SUCCESSORS } = WM;
 const { resolveWorkerModel } = await import('../server/dispatch.js');
 const { resolveLaunchModel, validateConfigPatch } = await import('../server/settings-file.js');
 const { modelName } = await import('../server/context-window.js');
@@ -34,12 +34,15 @@ test.after(() => {
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const text = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
-// Retired by the maintainer's ruling of 2026-11-10: shown, never launched — and, unlike
-// the rest, *stored* mentions of them read as their successor (`readStoredModel`).
+// Retired by the maintainer's rulings of 2026-11-10 (the 5s) and 2026-12-21 (5.5, when 5.6
+// replaced it): shown, never launched — and, unlike the rest, *stored* mentions of them read
+// as their successor (`readStoredModel`).
 const RETIRED = {
   'claude-opus-5': 'Opus 5',
   'claude-sonnet-5': 'Sonnet 5',
   'claude-fable-5': 'Fable 5',
+  'claude-opus-5-5': 'Opus 5.5',
+  'claude-sonnet-5-5': 'Sonnet 5.5',
 };
 const SHOWN_ONLY = {
   ...RETIRED,
@@ -58,7 +61,7 @@ test('the display-only ids have proper names, through the one `modelLabel`', () 
     assert.equal(modelLabel(`${id}[1m]`), `${name} (1M context)`, `${id}[1m]`);
   }
   // The launchable names are untouched and still win.
-  assert.equal(modelLabel('claude-sonnet-5-5'), 'Sonnet 5.5');
+  assert.equal(modelLabel('claude-sonnet-5-6'), 'Sonnet 5.6');
   assert.equal(modelLabel('claude-fable-5-2'), 'Fable 5.2');
   assert.equal(modelLabel('claude-haiku-4-5-20251001'), 'Haiku 4.5');
   // An id nobody named is still drawn as itself, and an inherited key is not a name.
@@ -117,7 +120,7 @@ test('the launch model cannot be set to one, from the settings box or from the f
   }
 });
 
-test('Opus 5, Sonnet 5 and Fable 5 are retired: not launchable, named, and refused when asked for', () => {
+test('Opus 5, Sonnet 5, Fable 5, Opus 5.5 and Sonnet 5.5 are retired: not launchable, named, and refused when asked for', () => {
   for (const id of Object.keys(RETIRED)) {
     assert.ok(!WORKER_MODELS.includes(id), `${id} is on WORKER_MODELS`);
     assert.ok(!Object.hasOwn(WORKER_MODEL_NAMES, id), `${id} is on WORKER_MODEL_NAMES`);
@@ -132,15 +135,20 @@ test('Opus 5, Sonnet 5 and Fable 5 are retired: not launchable, named, and refus
     assert.equal(validateConfigPatch({ launchModel: id }).ok, false, `a PATCH of ${id}`);
     assert.equal(validateConfigPatch({ launchModel: `${id}[1m]` }).ok, false);
   }
-  assert.deepEqual(WORKER_MODELS, ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-haiku-4-5-20251001']);
+  assert.deepEqual(WORKER_MODELS, ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-fable-5-2', 'claude-haiku-4-5-20251001']);
 });
 
 test('a stored retired id is read as its successor — a team default and a launchModel, plain and [1m]', () => {
   assert.deepEqual({ ...RETIRED_MODEL_SUCCESSORS }, {
-    'claude-opus-5': 'claude-opus-5-5',
-    'claude-sonnet-5': 'claude-sonnet-5-5',
+    'claude-opus-5': 'claude-opus-5-6',
+    'claude-sonnet-5': 'claude-sonnet-5-6',
     'claude-fable-5': 'claude-fable-5-2',
+    'claude-opus-5-5': 'claude-opus-5-6',
+    'claude-sonnet-5-5': 'claude-sonnet-5-6',
   });
+  // Every retired id has a successor, and every successor is launchable *now*: the reader
+  // does one lookup, so a successor that was itself retired would hand out a refused id.
+  assert.deepEqual(Object.keys(RETIRED_MODEL_SUCCESSORS).sort(), Object.keys(RETIRED).sort());
   for (const [old, next] of Object.entries(RETIRED_MODEL_SUCCESSORS)) {
     assert.ok(WORKER_MODELS.includes(next), `${next} is launchable`);
     for (const suffix of ['', '[1m]']) {
@@ -157,7 +165,7 @@ test('a stored retired id is read as its successor — a team default and a laun
     }
   }
   // Everything else is untouched: known ids, junk (still refused by the caller), non-strings.
-  assert.equal(readStoredModel('claude-opus-5-5'), 'claude-opus-5-5');
+  assert.equal(readStoredModel('claude-opus-5-6'), 'claude-opus-5-6');
   assert.equal(readStoredModel('claude-nonsense'), 'claude-nonsense');
   assert.equal(readStoredModel(undefined), undefined);
   assert.throws(() => resolveWorkerModel(null, 'claude-nonsense'), /defaultModel/);
@@ -171,7 +179,7 @@ test('readTeam serves a stored retired default as its successor and leaves the f
   const file = path.join(teamDir(repo), 'team.json');
   const raw = JSON.stringify({ defaultModel: 'claude-opus-5[1m]' });
   fs.writeFileSync(file, raw);
-  assert.equal(readTeam(repo).defaultModel, 'claude-opus-5-5[1m]');
+  assert.equal(readTeam(repo).defaultModel, 'claude-opus-5-6[1m]');
   assert.equal(fs.readFileSync(file, 'utf8'), raw, 'nothing was written back');
 });
 
@@ -217,4 +225,39 @@ test('a closed task record that names Fable 5.1 still loads and still draws "Fab
   assert.equal(rec.model, 'claude-fable-5-1');
   assert.equal(modelLabel(rec.model), 'Fable 5.1');
   assert.equal(modelLabel('claude-fable-5-1[1m]'), 'Fable 5.1 (1M context)');
+});
+
+test('Opus 5.6 and Sonnet 5.6 replaced 5.5 by the maintainer\'s ruling of 2026-12-21: 5.6 launchable, 5.5 shown and never launched', () => {
+  for (const [next, old, name, oldName] of [
+    ['claude-opus-5-6', 'claude-opus-5-5', 'Opus 5.6', 'Opus 5.5'],
+    ['claude-sonnet-5-6', 'claude-sonnet-5-5', 'Sonnet 5.6', 'Sonnet 5.5'],
+  ]) {
+    assert.ok(WORKER_MODELS.includes(next));
+    assert.equal(WORKER_MODEL_NAMES[next], name);
+    assert.equal(isKnownModel(next), true);
+    assert.equal(isKnownModel(`${next}[1m]`), true);
+    assert.equal(workerModelNames()[next], name);
+    assert.equal(isKnownModel(old), false);
+    assert.ok(!Object.hasOwn(workerModelNames(), old), `${old} is offered by a picker`);
+    assert.equal(DISPLAY_MODEL_NAMES[old], oldName);
+    assert.equal(modelLabel(old), oldName, 'an old task record still draws');
+  }
+  // The defaults moved with the list — both rulings at once, as each was written.
+  const { DEFAULT_WORKER_MODEL, DEFAULT_LAUNCH_MODEL } = WM;
+  assert.equal(DEFAULT_WORKER_MODEL, 'claude-opus-5-6');
+  assert.equal(DEFAULT_LAUNCH_MODEL, 'claude-opus-5-6');
+  // A bot still running 5.5 is still drawn by name, with its window.
+  assert.equal(modelName('claude-opus-5-5'), 'Opus 5.5');
+  assert.equal(modelName('claude-sonnet-5-5', 'claude-sonnet-5-5[1m]'), 'Sonnet 5.5 (1M context)');
+});
+
+test('a pending task recorded on a now-retired model starts on its successor, not a refusal', () => {
+  // A pending record keeps the model it was recorded with, validated then. When that model
+  // is retired before the task starts, it is a *stored* value — the same footing as a
+  // team.json default — so the promotion reads it through `readStoredModel`; only the
+  // request's own `model` is held to the live list. (`index.js` holds the expression, and a
+  // record naming a retired id cannot be made through the API any more, hence the read.)
+  assert.match(text('server/index.js'), /resolveWorkerModel\(req\.body\?\.model \?\? readStoredModel\(pending\?\.model\), team\?\.defaultModel\)/);
+  assert.equal(resolveWorkerModel(readStoredModel('claude-opus-5-5'), 'claude-opus-5-6').model, 'claude-opus-5-6');
+  assert.equal(resolveWorkerModel(readStoredModel('claude-sonnet-5-5[1m]'), null).model, 'claude-sonnet-5-6[1m]');
 });

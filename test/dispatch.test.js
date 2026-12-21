@@ -19,57 +19,69 @@ test.after(() => {
   fs.rmSync(process.env.FOREMAN_STATE_DIR, { recursive: true, force: true });
 });
 
-test('no choice anywhere → Opus 5.5, marked as the default', () => {
-  // The maintainer's ruling of 2026-09-22, replacing the 2026-08-26 default of Opus 5.
+test('no choice anywhere → Opus 5.6, marked as the default', () => {
+  // The maintainer's ruling of 2026-09-22, replacing the 2026-08-26 default of Opus 5;
+  // Opus 5.6 since 2026-12-21, when 5.6 replaced 5.5.
   const r = resolveWorkerModel(undefined, undefined);
-  assert.equal(r.model, 'claude-opus-5-5');
+  assert.equal(r.model, 'claude-opus-5-6');
   assert.equal(r.model, DEFAULT_WORKER_MODEL);
   assert.equal(r.isDefault, true, 'the room hears nothing about a default launch');
 });
 
-test('Opus 5.5 validates, plain and [1m]', () => {
-  assert.equal(resolveWorkerModel('claude-opus-5-5', null).model, 'claude-opus-5-5');
-  assert.equal(resolveWorkerModel('claude-opus-5-5[1m]', null).model, 'claude-opus-5-5[1m]');
-  assert.equal(resolveWorkerModel(null, 'claude-opus-5-5[1m]').model, 'claude-opus-5-5[1m]');
+test('Opus 5.6 validates, plain and [1m]', () => {
+  assert.equal(resolveWorkerModel('claude-opus-5-6', null).model, 'claude-opus-5-6');
+  assert.equal(resolveWorkerModel('claude-opus-5-6[1m]', null).model, 'claude-opus-5-6[1m]');
+  assert.equal(resolveWorkerModel(null, 'claude-opus-5-6[1m]').model, 'claude-opus-5-6[1m]');
 });
 
-test('Opus 5 is retired: a stored default reads as Opus 5.5, an explicit request is refused', () => {
+test('Opus 5 is retired: a stored default reads as Opus 5.6, an explicit request is refused', () => {
   // Retired 2026-11-10. A team.json that still stores it must not fail every default
   // dispatch (a refusal for a file nobody edited), so the stored default reads as its
   // successor; naming it in a request is refused. `test/model-names.test.js` has the rest.
   assert.ok(!WORKER_MODELS.includes('claude-opus-5'));
-  assert.equal(resolveWorkerModel(null, 'claude-opus-5').model, 'claude-opus-5-5');
-  assert.throws(() => resolveWorkerModel('claude-opus-5', 'claude-opus-5-5'), /Unknown model/);
+  assert.equal(resolveWorkerModel(null, 'claude-opus-5').model, 'claude-opus-5-6');
+  assert.throws(() => resolveWorkerModel('claude-opus-5', 'claude-opus-5-6'), /Unknown model/);
 });
 
-test('Sonnet 5.5 validates, plain and [1m]', () => {
-  assert.ok(WORKER_MODELS.includes('claude-sonnet-5-5'));
-  assert.equal(resolveWorkerModel('claude-sonnet-5-5', null).model, 'claude-sonnet-5-5');
-  assert.equal(resolveWorkerModel('claude-sonnet-5-5[1m]', null).model, 'claude-sonnet-5-5[1m]');
-  assert.equal(resolveWorkerModel(null, 'claude-sonnet-5-5').model, 'claude-sonnet-5-5');
+test('Sonnet 5.6 validates, plain and [1m]', () => {
+  assert.ok(WORKER_MODELS.includes('claude-sonnet-5-6'));
+  assert.equal(resolveWorkerModel('claude-sonnet-5-6', null).model, 'claude-sonnet-5-6');
+  assert.equal(resolveWorkerModel('claude-sonnet-5-6[1m]', null).model, 'claude-sonnet-5-6[1m]');
+  assert.equal(resolveWorkerModel(null, 'claude-sonnet-5-6').model, 'claude-sonnet-5-6');
 });
 
 test('Sonnet 5 is retired the same way', () => {
   assert.ok(!WORKER_MODELS.includes('claude-sonnet-5'));
-  assert.equal(resolveWorkerModel(null, 'claude-sonnet-5').model, 'claude-sonnet-5-5');
-  assert.throws(() => resolveWorkerModel('claude-sonnet-5', 'claude-sonnet-5-5'), /Unknown model/);
+  assert.equal(resolveWorkerModel(null, 'claude-sonnet-5').model, 'claude-sonnet-5-6');
+  assert.throws(() => resolveWorkerModel('claude-sonnet-5', 'claude-sonnet-5-6'), /Unknown model/);
+});
+
+test('Opus 5.5 and Sonnet 5.5 are retired: a stored default reads as 5.6, an explicit request is refused', () => {
+  // The maintainer's ruling of 2026-12-21: 5.6 replaces 5.5, as Fable 5.2 replaced 5.1.
+  for (const [old, next] of [['claude-opus-5-5', 'claude-opus-5-6'], ['claude-sonnet-5-5', 'claude-sonnet-5-6']]) {
+    assert.ok(!WORKER_MODELS.includes(old), `${old} is off the list`);
+    assert.equal(resolveWorkerModel(null, old).model, next);
+    assert.equal(resolveWorkerModel(null, `${old}[1m]`).model, `${next}[1m]`);
+    assert.throws(() => resolveWorkerModel(old, next), /Unknown model/);
+    assert.throws(() => resolveWorkerModel(`${old}[1m]`, null), /Unknown model/);
+  }
 });
 
 test('the team default fills in when the lead names nothing', () => {
-  const r = resolveWorkerModel('', 'claude-sonnet-5-5');
-  assert.equal(r.model, 'claude-sonnet-5-5');
+  const r = resolveWorkerModel('', 'claude-sonnet-5-6');
+  assert.equal(r.model, 'claude-sonnet-5-6');
   assert.equal(r.isDefault, true);
 });
 
 test('an explicit model wins, and is not the default', () => {
-  const r = resolveWorkerModel('claude-sonnet-5-5', 'claude-opus-5-5');
-  assert.equal(r.model, 'claude-sonnet-5-5');
-  assert.equal(r.defaultModel, 'claude-opus-5-5');
+  const r = resolveWorkerModel('claude-sonnet-5-6', 'claude-opus-5-6');
+  assert.equal(r.model, 'claude-sonnet-5-6');
+  assert.equal(r.defaultModel, 'claude-opus-5-6');
   assert.equal(r.isDefault, false, 'a departure — the room gets a line');
 });
 
 test('Fable 5.2 is accepted, with and without [1m]; Fable 5.1 is refused', () => {
-  const r = resolveWorkerModel('claude-fable-5-2', 'claude-opus-5-5');
+  const r = resolveWorkerModel('claude-fable-5-2', 'claude-opus-5-6');
   assert.equal(r.model, 'claude-fable-5-2');
   assert.equal(r.isDefault, false);
   assert.equal(resolveWorkerModel('claude-fable-5-2[1m]', null).model, 'claude-fable-5-2[1m]');
@@ -79,13 +91,13 @@ test('Fable 5.2 is accepted, with and without [1m]; Fable 5.1 is refused', () =>
 test('naming the default explicitly is not a departure', () => {
   // The room line exists so the maintainer sees the lead's judgment calls; a lead that spelled
   // out the default made no call worth a line.
-  const r = resolveWorkerModel('claude-opus-5-5', 'claude-opus-5-5');
+  const r = resolveWorkerModel('claude-opus-5-6', 'claude-opus-5-6');
   assert.equal(r.isDefault, true);
 });
 
 test('the [1m] suffix rides on any known id', () => {
   assert.equal(resolveWorkerModel('claude-fable-5-2[1m]', null).model, 'claude-fable-5-2[1m]');
-  assert.equal(resolveWorkerModel(null, 'claude-sonnet-5-5[1m]').model, 'claude-sonnet-5-5[1m]');
+  assert.equal(resolveWorkerModel(null, 'claude-sonnet-5-6[1m]').model, 'claude-sonnet-5-6[1m]');
 });
 
 test('an unknown model fails the dispatch, naming the list', () => {
@@ -93,7 +105,7 @@ test('an unknown model fails the dispatch, naming the list', () => {
   // lead picks a model" and "the lead picks launch flags".
   assert.throws(() => resolveWorkerModel('gpt-5', null), /Unknown model "gpt-5"/);
   assert.throws(() => resolveWorkerModel('gpt-5', null), new RegExp(WORKER_MODELS[0]));
-  assert.throws(() => resolveWorkerModel('claude-opus-5-5 --dangerously-skip-permissions', null), /Unknown model/);
+  assert.throws(() => resolveWorkerModel('claude-opus-5-6 --dangerously-skip-permissions', null), /Unknown model/);
   assert.throws(() => resolveWorkerModel('[1m]', null), /Unknown model/, 'a bare suffix is not a model');
 });
 
@@ -102,7 +114,7 @@ test('a corrupted stored default fails loudly, even under an explicit choice', (
   // next dispatch, whichever dispatch that is, not on the one unlucky enough to omit
   // `model`.
   assert.throws(() => resolveWorkerModel(null, 'claude-nonsense'), /defaultModel "claude-nonsense"/);
-  assert.throws(() => resolveWorkerModel('claude-opus-5-5', 'claude-nonsense'), /defaultModel/);
+  assert.throws(() => resolveWorkerModel('claude-opus-5-6', 'claude-nonsense'), /defaultModel/);
 });
 
 test('every id on the list resolves, plain and [1m]', () => {
@@ -120,23 +132,23 @@ test('the default is on the list it is the default of', () => {
 
 test('every id on the list has a name a human can read', () => {
   // The picker draws these. An id with no name falls back to the id, which is fine for a
-  // hand-edited team.json and wrong for a model the panel ships — `claude-opus-5-5` and
+  // hand-edited team.json and wrong for a model the panel ships — `claude-opus-5-6` and
   // `claude-opus-5` are one character apart in a dropdown.
   for (const id of WORKER_MODELS) {
     assert.ok(WORKER_MODEL_NAMES[id], `${id} has no display name`);
     assert.notEqual(modelLabel(id), id, `${id} renders as its raw id`);
   }
-  assert.equal(modelLabel('claude-opus-5-5'), 'Opus 5.5');
+  assert.equal(modelLabel('claude-opus-5-6'), 'Opus 5.6');
   assert.equal(modelLabel('claude-opus-5'), 'Opus 5', 'a retired id still draws');
-  assert.equal(modelLabel('claude-sonnet-5-5'), 'Sonnet 5.5');
+  assert.equal(modelLabel('claude-sonnet-5-6'), 'Sonnet 5.6');
 });
 
-test('Sonnet 5.5 [1m] is named', () => {
-  assert.equal(modelLabel('claude-sonnet-5-5[1m]'), 'Sonnet 5.5 (1M context)');
+test('Sonnet 5.6 [1m] is named', () => {
+  assert.equal(modelLabel('claude-sonnet-5-6[1m]'), 'Sonnet 5.6 (1M context)');
 });
 
 test('a [1m] variant is named, and an unknown id is not invented', () => {
-  assert.equal(modelLabel('claude-opus-5-5[1m]'), 'Opus 5.5 (1M context)');
+  assert.equal(modelLabel('claude-opus-5-6[1m]'), 'Opus 5.6 (1M context)');
   assert.equal(modelLabel('claude-nonsense'), 'claude-nonsense', 'showable, never a lie');
   assert.equal(modelLabel(null), '');
 });

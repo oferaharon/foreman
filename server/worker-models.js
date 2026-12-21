@@ -35,13 +35,20 @@
  * `RETIRED_MODEL_SUCCESSORS` and `readStoredModel` below, rather than failing every
  * dispatch in a team nobody has touched.
  *
+ * `claude-opus-5-5` and `claude-sonnet-5-5` made the same move on 2026-12-21, by the
+ * maintainer's ruling that **5.6 replaces 5.5** exactly as Fable 5.2 replaced Fable 5.1.
+ * MEASURED on Claude Code v2.1.354 in the sandbox before they went on: both 5.6 ids launch,
+ * the banner reads `Opus 5.6 with high effort` / `Sonnet 5.6 with medium effort`, every
+ * assistant record carries the bare id as `message.model`, and `/model` lists both on its
+ * main rows, with Opus 5.5 and Sonnet 5.5 moved under `More models`.
+ *
  * Haiku is on the list because it is a real model id, but it cannot run auto mode
  * (measured, Wave 0) — a Haiku worker prompts on everything. The tool description
  * carries that warning; the panel does not second-guess an explicit choice.
  */
 export const WORKER_MODELS = [
-  'claude-opus-5-5',
-  'claude-sonnet-5-5',
+  'claude-opus-5-6',
+  'claude-sonnet-5-6',
   'claude-fable-5-2',
   'claude-haiku-4-5-20251001',
 ];
@@ -50,25 +57,28 @@ export const WORKER_MODELS = [
  * Used when neither the lead nor team.json names one. The maintainer's ruling
  * (2026-09-22), replacing the 2026-08-26 default of Opus 5 — same ruling underneath, that
  * workers get the heaviest model unless there is a reason not to, now pointed at the
- * heaviest model there is.
+ * heaviest model there is. Opus 5.6 since the 2026-12-21 ruling (5.6 replaces 5.5); a
+ * team.json storing `claude-opus-5-5` reads as 5.6 through `RETIRED_MODEL_SUCCESSORS`.
  *
  * A team.json already on disk carries its own `defaultModel` and keeps it: this is only
  * what a *new* team is seeded with, and what resolves when nothing is stored.
  */
-export const DEFAULT_WORKER_MODEL = 'claude-opus-5-5';
+export const DEFAULT_WORKER_MODEL = 'claude-opus-5-6';
 
 /**
  * What every non-worker session the panel launches starts on, when `config.json` names
  * nothing. The maintainer's ruling of 2026-10-08: Claude Code's own default moved to Sonnet
  * 5.5, a relaunch brought most of a bench back on Sonnet, and the launch default is locked
- * to Opus 5.5 rather than left to whatever Claude Code's default is that day.
+ * to Opus 5.5 rather than left to whatever Claude Code's default is that day. Opus 5.6 since
+ * the 2026-12-21 ruling (5.6 replaces 5.5); a `config.json` storing `claude-opus-5-5` reads as
+ * 5.6 through `RETIRED_MODEL_SUCCESSORS`.
  *
  * A separate constant from `DEFAULT_WORKER_MODEL` although the value is the same, because
  * they are two rulings about two different things — what a lead's dispatch defaults to, and
  * what the panel's own launches start on — and changing one must not quietly change the
  * other.
  */
-export const DEFAULT_LAUNCH_MODEL = 'claude-opus-5-5';
+export const DEFAULT_LAUNCH_MODEL = 'claude-opus-5-6';
 
 /**
  * Is this an id the panel will put after `--model`? On the list, optionally with the `[1m]`
@@ -76,18 +86,26 @@ export const DEFAULT_LAUNCH_MODEL = 'claude-opus-5-5';
  * panel's own launch setting alike — it used to be a private helper in `dispatch.js`.
  */
 /**
- * Retired id → the model a *stored* mention of it is read as, by the maintainer's ruling of
- * 2026-11-10. Spelled once, here (`docs/traps/one-spelling.md`); `readStoredModel` is the
+ * Retired id → the model a *stored* mention of it is read as, by the maintainer's rulings of
+ * 2026-11-10 and 2026-12-21 (5.6 replaces 5.5). Spelled once, here (`docs/traps/one-spelling.md`); `readStoredModel` is the
  * only reader. A `[1m]` suffix rides along.
  *
- * For stored values only — a team.json's `defaultModel` and `launchModel` in `config.json`.
+ * **One lookup, never a chain**: each entry names a model that is on `WORKER_MODELS` today, so
+ * when a successor is itself retired, every entry pointing at it is re-pointed in the same
+ * change (`claude-opus-5` went to 5.5 on 2026-11-10 and straight to 5.6 on 2026-12-21).
+ * `test/model-names.test.js` refuses an entry whose successor is not launchable.
+ *
+ * For stored values only — a team.json's `defaultModel`, `launchModel` in `config.json`, and a
+ * pending task's recorded `model`.
  * An *explicit* request for a retired id (a lead's `model`, a PATCH) is refused like any
  * unknown id: `isKnownModel` knows nothing about this map, on purpose.
  */
 export const RETIRED_MODEL_SUCCESSORS = Object.freeze({
-  'claude-opus-5': 'claude-opus-5-5',
-  'claude-sonnet-5': 'claude-sonnet-5-5',
+  'claude-opus-5': 'claude-opus-5-6',
+  'claude-sonnet-5': 'claude-sonnet-5-6',
   'claude-fable-5': 'claude-fable-5-2',
+  'claude-opus-5-5': 'claude-opus-5-6',
+  'claude-sonnet-5-5': 'claude-sonnet-5-6',
 });
 
 /**
@@ -120,8 +138,8 @@ export function isKnownModel(id) {
  * name is a thing you have to walk past; `test/dispatch.test.js` also refuses it.
  */
 export const WORKER_MODEL_NAMES = {
-  'claude-opus-5-5': 'Opus 5.5',
-  'claude-sonnet-5-5': 'Sonnet 5.5',
+  'claude-opus-5-6': 'Opus 5.6',
+  'claude-sonnet-5-6': 'Sonnet 5.6',
   'claude-fable-5-2': 'Fable 5.2',
   'claude-haiku-4-5-20251001': 'Haiku 4.5',
 };
@@ -142,7 +160,8 @@ export const WORKER_MODEL_NAMES = {
  * launch it. `claude-opus-5`, `claude-sonnet-5` and `claude-fable-5` made the same move on
  * 2026-11-10 — "remove from worker model options old models like opus 5 fable 5 and sonnet
  * 5" — with one difference: team.json files and `config.json` may still *store* one, so
- * those read as their successor (`RETIRED_MODEL_SUCCESSORS`, above).)
+ * those read as their successor (`RETIRED_MODEL_SUCCESSORS`, above). `claude-opus-5-5` and
+ * `claude-sonnet-5-5` followed on 2026-12-21, when 5.6 replaced 5.5, on the same terms.)
  *
  * In this file rather than in `context-window.js` because `modelLabel` below is the one
  * spelling of "what a model is called", and a second table elsewhere would be the
@@ -154,8 +173,10 @@ export const DISPLAY_MODEL_NAMES = Object.freeze({
   'claude-haiku-5-5': 'Haiku 5.5',
   'claude-opus-4-6': 'Opus 4.6',
   'claude-opus-5': 'Opus 5',
+  'claude-opus-5-5': 'Opus 5.5',
   'claude-sonnet-4-6': 'Sonnet 4.6',
   'claude-sonnet-5': 'Sonnet 5',
+  'claude-sonnet-5-5': 'Sonnet 5.5',
 });
 
 /**
@@ -240,7 +261,8 @@ export const isKnownEffort = (level) => typeof level === 'string' && WORKER_EFFO
  * `--effort max` (and `xhigh`, and `low`) starts normally, prints no warning, draws a banner
  * with no effort in it, and writes **no `effort` field** on any transcript record — the flag
  * is accepted and silently dropped. Every other model on `WORKER_MODELS` that was measured
- * (Opus 5.5, Opus 5, Sonnet 5.5, Fable 5.1, and Fable 5.2 at every level `low` to `max`)
+ * (Opus 5.5, Opus 5, Sonnet 5.5, Fable 5.1, Fable 5.2, and — on v2.1.354 — Opus 5.6 and
+ * Sonnet 5.6 at every level `low` to `max`)
  * records exactly the level it was launched with.
  *
  * So a worker on one of these is launched *without* `--effort` and its task records `null`,

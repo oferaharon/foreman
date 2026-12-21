@@ -158,7 +158,7 @@ test('an omitted model stays omitted — the default is resolved when it starts,
     label: 'later-thought',
     body: 'something for next month',
   });
-  // Not `claude-opus-5-5`. `null` means "whatever the team default is on the day this
+  // Not `claude-opus-5-6`. `null` means "whatever the team default is on the day this
   // starts"; freezing today's resolved default would pin an old default silently, and
   // the room's "departure from the default" line would never fire because the record
   // would look like an explicit choice.
@@ -171,11 +171,11 @@ test('a named model is validated now and stored as it was asked for', async () =
     folder: repo,
     label: 'mechanical-sweep',
     body: 'rename a symbol everywhere',
-    model: 'claude-sonnet-5-5',
+    model: 'claude-sonnet-5-6',
     modelReason: 'wide and mechanical, nothing to judge',
   });
   assert.equal(res.status, 200);
-  assert.equal(res.body.task.model, 'claude-sonnet-5-5');
+  assert.equal(res.body.task.model, 'claude-sonnet-5-6');
   assert.equal(res.body.task.modelReason, 'wide and mechanical, nothing to judge');
 });
 
@@ -391,7 +391,7 @@ test('a promotion carries the record forward — same createdAt, new brief, mode
   assert.equal(task.startedBy, 'zzq-testname: "yes, go"', 'what was said, on the task');
   assert.equal(task.branch, 'agent/promote-me');
   assert.ok(task.worktree, 'the worktree it got');
-  assert.equal(task.model, 'claude-opus-5-5', 'the team default, resolved at the moment it started');
+  assert.equal(task.model, 'claude-opus-5-6', 'the team default, resolved at the moment it started');
   // Past the worktree, a failure is `failed` and keeps the checkout as evidence. It must
   // never fall back to `pending` — a record that went back on the backlog with a
   // half-built checkout on disk is the one shape nothing downstream can reason about.
@@ -412,14 +412,14 @@ test('modelReason is stored on an ordinary dispatch, not only posted to the room
     folder: gitRepo,
     label: 'reasoned',
     body: 'mechanical',
-    model: 'claude-sonnet-5-5',
+    model: 'claude-sonnet-5-6',
     modelReason: 'wide and mechanical, nothing to judge',
   });
   assert.equal(res.status, 500, res.body.error);
   assert.match(res.body.error, /Setup failed/);
 
   const task = (await api('GET', '/api/team/tasks')).body.tasks.find((t) => t.id === 'reasoned');
-  assert.equal(task.model, 'claude-sonnet-5-5');
+  assert.equal(task.model, 'claude-sonnet-5-6');
   assert.equal(task.modelReason, 'wide and mechanical, nothing to judge');
   assert.equal(task.startedBy, null, 'nothing was promoted — this one was started directly');
 });
@@ -744,28 +744,28 @@ test('launchModel: the default reads back, an alias is refused, a listed id is w
   const before = await api('GET', '/api/config');
   assert.equal(before.status, 200);
   assert.equal(before.body.launchModel, null, 'nothing recorded in a fresh state dir');
-  assert.equal(before.body.defaults.launchModel, 'claude-opus-5-5');
-  assert.equal(before.body.live.launchModel, 'claude-opus-5-5');
-  assert.ok(before.body.launchModels.includes('claude-opus-5-5'), 'the picker draws from the model list');
-  assert.equal(before.body.launchModelNames['claude-opus-5-5'], 'Opus 5.5');
+  assert.equal(before.body.defaults.launchModel, 'claude-opus-5-6');
+  assert.equal(before.body.live.launchModel, 'claude-opus-5-6');
+  assert.ok(before.body.launchModels.includes('claude-opus-5-6'), 'the picker draws from the model list');
+  assert.equal(before.body.launchModelNames['claude-opus-5-6'], 'Opus 5.6');
   assert.equal(before.body.launchModelError, null);
 
   const alias = await api('PATCH', '/api/config', { launchModel: 'opus' });
   assert.equal(alias.status, 400);
   assert.match(alias.body.error, /"opus"/);
 
-  const set = await api('PATCH', '/api/config', { launchModel: 'claude-sonnet-5-5' });
+  const set = await api('PATCH', '/api/config', { launchModel: 'claude-sonnet-5-6' });
   assert.equal(set.status, 200);
   assert.deepEqual(set.body.changed, ['launchModel']);
   assert.equal(set.body.restartRequired, false, 'the launch model is read at launch — no restart');
-  assert.equal(set.body.live.launchModel, 'claude-sonnet-5-5');
+  assert.equal(set.body.live.launchModel, 'claude-sonnet-5-6');
   const onDisk = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf8'));
-  assert.equal(onDisk.launchModel, 'claude-sonnet-5-5');
+  assert.equal(onDisk.launchModel, 'claude-sonnet-5-6');
   assert.ok('bindHost' in onDisk, 'the seeded keys survive the merge');
 
-  const back = await api('PATCH', '/api/config', { launchModel: 'claude-opus-5-5' });
+  const back = await api('PATCH', '/api/config', { launchModel: 'claude-opus-5-6' });
   assert.equal(back.status, 200);
-  assert.equal((await api('GET', '/api/config')).body.launchModel, 'claude-opus-5-5');
+  assert.equal((await api('GET', '/api/config')).body.launchModel, 'claude-opus-5-6');
 });
 
 test('GET /api/team/tasks: ?folder= is an exact match, ?brief=0 omits body, absent params are unchanged', async () => {

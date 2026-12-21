@@ -804,7 +804,14 @@ What else changed on that version, all measured:
 - The model's name moved from the blurb to the label, and `Opus 5` can be listed beside
   `Opus 5.5`, so `confirmNames` compares a version as one word.
 
-*Guards:* `server/model.js` · `server/own-box.js` · `server/permission.js` (`NOT_A_PERMISSION_RE`) · `test/model.test.js` · `test/own-box.test.js` · `test/fixtures/dialog-model-v350*.txt`.
+**v2.1.354 (Opus 5.6 and Sonnet 5.6) changed the versions and nothing else.** The main rows read
+`Opus 5.6` and `Sonnet 5.6`; Opus 5.5 and Sonnet 5.5 moved under `More models`, which on expand
+lists ten numbered rows (6–15) down to Opus 4.6, so a box a human expanded carries `Opus 5.5` and
+`Opus 5.6` at once — the case `confirmNames` keeps a version as one word for, now pinned on a
+real capture. The fast-mode hint still says `Opus 5.5`. `s` and `Switch model?` behaved as on
+v2.1.350, and `settings.json` was byte-identical throughout.
+
+*Guards:* `server/model.js` · `server/own-box.js` · `server/permission.js` (`NOT_A_PERMISSION_RE`) · `test/model.test.js` · `test/own-box.test.js` · `test/fixtures/dialog-model-v350*.txt` · `test/fixtures/dialog-model-v354*.txt`.
 
 ## Effort by hand
 
