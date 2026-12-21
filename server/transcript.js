@@ -50,11 +50,110 @@ export async function readRange(file, start, end, { dropLeadingPartial }) {
   }
 }
 
+const HEAD_BYTES = 16 * 1024;
+const TAIL_BYTES = 64 * 1024;
+
+/**
+ * How far back from the end `probe` will look for an effort its tail does not hold.
+ *
+ * MEASURED over 250 recent transcripts, ~29,800 gaps between one effort-bearing record and
+ * the next: 1,793 were wider than the 64 KB tail, 45 wider than 1 MB, 9 wider than 2 MB, and
+ * the widest was 3.8 MB.
+ */
+export const EFFORT_LOOKBACK_BYTES = 4 * 1024 * 1024;
+const LOOKBACK_CHUNK = 256 * 1024;
+
+/**
+ * What this record says the session's effort is: a level, `null` for a reply that records
+ * none (Haiku 4.5 — `MODELS_WITHOUT_EFFORT`), or `undefined` when it is not a reply and so
+ * says nothing either way. The newest record that says anything wins, `null` included, or a
+ * session switched to Haiku would go on wearing the level of the model before it.
+ *
+ * `<synthetic>` is Claude Code's own API-error text, which no model wrote and which never
+ * carries an effort; a sidechain is a subagent's.
+ */
+function effortSaid(r) {
+  if (r?.type !== 'assistant' || r.isSidechain || r.message?.model === '<synthetic>') return undefined;
+  return r.effort || null;
+}
+
+/**
+ * Walk back from `size` to `floor`, newest line first, to the first record that says an
+ * effort. `floorIsLine` is whether `floor` is known to be the start of a line; if not, the
+ * line it lands in is a fragment and is left out.
+ *
+ * `upTo` is the end of the last complete line, i.e. how far the answer covers — `null` when
+ * no line boundary was found at all.
+ */
+async function effortBefore(file, size, floor, floorIsLine) {
+  let upTo = null;
+  let rest = Buffer.alloc(0); // the tail end of a line whose start is further back
+  const fh = await fsp.open(file, 'r');
+  try {
+    for (let end = size; end > floor; ) {
+      const start = Math.max(floor, end - LOOKBACK_CHUNK);
+      const chunk = Buffer.alloc(end - start);
+      await fh.read(chunk, 0, chunk.length, start);
+      let buf = Buffer.concat([chunk, rest]);
+      end = start;
+
+      if (upTo === null) {
+        const nl = buf.lastIndexOf(10);
+        if (nl === -1) {
+          rest = buf;
+          continue;
+        }
+        upTo = start + nl + 1;
+        buf = buf.subarray(0, nl + 1); // beyond it is a half-written line
+      }
+
+      const first = start === floor && floorIsLine ? 0 : buf.indexOf(10) + 1;
+      const lines = buf.subarray(first).toString('utf8').split('\n');
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        // Most of what is walked over is megabytes of tool result; parse only candidates.
+        if (!lines[i].includes('"assistant"')) continue;
+        let said;
+        try {
+          said = effortSaid(JSON.parse(lines[i]));
+        } catch {
+          continue;
+        }
+        if (said !== undefined) return { effort: said, upTo };
+      }
+      rest = buf.subarray(0, first);
+    }
+    return { effort: undefined, upTo };
+  } finally {
+    await fh.close();
+  }
+}
+
+/**
+ * The session's effort, for a file whose tail holds no reply.
+ *
+ * `prev` is this file's last probe. Everything up to its `effortUpTo` has been answered for,
+ * so only what was appended since is read; the full lookback happens once per file, on the
+ * first probe after the panel starts. If more than the lookback was appended in between, the
+ * bytes in the middle are unread and could hold a newer effort, so `prev` is not believed.
+ */
+async function lookBackForEffort(file, size, prev) {
+  const known = prev?.path === file && prev.effortUpTo != null && prev.effortUpTo <= size ? prev : null;
+  const floor = Math.max(0, size - EFFORT_LOOKBACK_BYTES, known?.effortUpTo ?? 0);
+  const joins = floor === known?.effortUpTo;
+  const { effort, upTo } = await effortBefore(file, size, floor, floor === 0 || joins);
+  return {
+    effort: effort !== undefined ? effort : joins ? known.effort : null,
+    effortUpTo: upTo ?? (joins ? floor : null),
+  };
+}
+
 /**
  * Cheap metadata probe: head for identity, tail for recency and title.
- * Never reads the middle — these files reach megabytes and the roster touches many.
+ * Never reads the middle — these files reach megabytes and the roster touches many. The one
+ * exception is effort, when the tail holds no reply to read it from: `lookBackForEffort`,
+ * bounded, and incremental when handed `prev`, the meta this returned for the file last time.
  */
-export async function probe(file) {
+export async function probe(file, prev = null) {
   let stat;
   try {
     stat = await fsp.stat(file);
@@ -62,11 +161,11 @@ export async function probe(file) {
     return null;
   }
 
-  const headEnd = Math.min(stat.size, 16 * 1024);
+  const headEnd = Math.min(stat.size, HEAD_BYTES);
   const { records: head } = await readRange(file, 0, headEnd, { dropLeadingPartial: false });
 
-  const tailStart = Math.max(0, stat.size - 64 * 1024);
-  const { records: tail } = await readRange(file, tailStart, stat.size, {
+  const tailStart = Math.max(0, stat.size - TAIL_BYTES);
+  const { records: tail, nextOffset: tailEnd } = await readRange(file, tailStart, stat.size, {
     dropLeadingPartial: tailStart > 0,
   });
 
@@ -99,6 +198,9 @@ export async function probe(file) {
     // only sometimes — that right-hand slot rotates through hints — so the transcript
     // is the only place it can be read reliably.
     effort: null,
+    // The byte `effort` is good up to, always the start of a line — what lets the next
+    // probe of this file read only what was appended.
+    effortUpTo: null,
     // Timestamps of assistant *replies* only. Unread counts what Claude said to you,
     // not the hundreds of tool calls it made getting there.
     replyTimes: [],
@@ -123,8 +225,6 @@ export async function probe(file) {
     meta.sessionId ||= r.sessionId || r.session_id || null;
     meta.cwd ||= r.cwd || null;
 
-    if (r.type === 'assistant' && r.effort) meta.effort = r.effort;
-
     if (
       r.type === 'assistant' &&
       r.timestamp &&
@@ -136,6 +236,16 @@ export async function probe(file) {
     }
   }
   meta.replyTimes.sort();
+
+  // Off the tail alone, never the head: on a file longer than both windows the head's effort
+  // is the one the session *started* on.
+  const said = tail.map(effortSaid).findLast((e) => e !== undefined);
+  if (said !== undefined || tailStart === 0) {
+    meta.effort = said ?? null;
+    meta.effortUpTo = tailEnd;
+  } else {
+    Object.assign(meta, await lookBackForEffort(file, stat.size, prev));
+  }
 
   // The first user turn makes a better label than a bare directory name. A first turn the
   // panel pasted (a dispatch brief, say) is read inside its `<pasted_content>` wrapper —

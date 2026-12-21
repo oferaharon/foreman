@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { tmpdir } from 'node:os';
 import { forgeSummary, resetForgeCache } from '../server/forge.js';
-import { forgesFor, rememberFooter, openTaskFor, workerTeam, SessionRegistry, pruneToPanes } from '../server/sessions.js';
+import { forgesFor, rememberFooter, rowEffort, openTaskFor, workerTeam, SessionRegistry, pruneToPanes } from '../server/sessions.js';
 import { PinStore } from '../server/pins.js';
 import { MessageQueue } from '../server/queue.js';
 
@@ -316,6 +316,15 @@ test('a row takes its forge from the pane it runs in, never from the transcript'
   // …and the roster is broadcast on a diff, so a forge that appeared under a running
   // session reaches a browser only if `#diff` is asked about it.
   assert.match(src, /JSON\.stringify\(prev\.forge\) !== JSON\.stringify\(s\.forge\)/);
+});
+
+test('a row on a model that takes no effort shows none, whatever its transcript last said', () => {
+  assert.equal(rowEffort('Haiku 4.5', 'high'), null);
+  assert.equal(rowEffort('Haiku 4.5 (1M context)', 'high'), null);
+  assert.equal(rowEffort('Haiku 5.5', 'high'), 'high', 'a later Haiku does record one');
+  assert.equal(rowEffort('Opus 5.6 (1M context)', 'xhigh'), 'xhigh');
+  assert.equal(rowEffort(null, 'xhigh'), 'xhigh', 'a covered footer names no model, and hides nothing');
+  assert.equal(rowEffort('Opus 5.6', undefined), null);
 });
 
 /*

@@ -222,7 +222,25 @@ Synthetic session ids use `pane-19`.
 of the window, so unread is *accumulated* across polls rather than recomputed. Don't
 "simplify" that back.
 
-*Guards:* `server/transcript.js` (`probe`) · `server/sessions.js`.
+**Effort is the one field that looks further, because a busy session blanked it.** One tool
+result of 54 KB beside one of 15 KB is enough to leave no reply in the 64 KB tail, and the rail
+row lost its effort until the next reply landed. MEASURED over 250 recent transcripts (Claude Code
+up to v2.1.354), ~29,800 gaps between one effort-bearing record and the next: 1,793 were wider than
+64 KB, 45 wider than 1 MB, and the widest was 3.8 MB. So when the tail holds no reply, `probe`
+walks back from the end to the newest one, 4 MB at most. Four edges:
+
+- **Once per file, then only what was appended.** `effortUpTo` on the meta is the byte the answer
+  is good to, and the registry hands the last meta back in. A busy file changes on every poll, so
+  without it the lookback would run every two seconds.
+- **`effortUpTo` is a line boundary, never the file's size.** A record half written at one poll
+  would otherwise be cut in two by the next and skipped as a fragment.
+- **The newest reply decides even when it records no effort.** Haiku 4.5 writes none; carrying on
+  past it would show the level of the model before it. `<synthetic>` API-error records are not
+  replies and are passed over. Before the first answer after a switch, `rowEffort` in
+  `sessions.js` goes by the footer's model.
+- **The head's effort is never used on a longer file.** It is the level the session started on.
+
+*Guards:* `server/transcript.js` (`probe`, `lookBackForEffort`) · `server/sessions.js` (`rowEffort`).
 
 ## A compaction is a transcript record
 
