@@ -7,6 +7,7 @@ import { bindPanes, unboundReason } from './binding.js';
 import { defaultSessionTitle } from './git.js';
 import { shellConfigMtime } from './wrapper.js';
 import { probe } from './transcript.js';
+import { labelTakesEffort } from './worker-models.js';
 import { slugFor, isLeadName } from './launch.js';
 import { OPEN_STATES } from './tasks.js';
 import { rememberGhost } from './ghost.js';
@@ -156,6 +157,18 @@ export function rememberFooter(store, paneId, scrape) {
     store.set(paneId, { model: scrape.model, contextPct: scrape.contextPct ?? null });
   }
   return store.get(paneId) ?? { model: null, contextPct: null };
+}
+
+/**
+ * The effort a row shows. The transcript goes on naming the last reply's level until the next
+ * reply lands, so between a `/model` switch to one that takes no effort and its first answer
+ * that level belongs to the model before it.
+ *
+ * @param {string|null} model the footer's name for the model, `Haiku 4.5`
+ * @param {string|null|undefined} effort
+ */
+export function rowEffort(model, effort) {
+  return (labelTakesEffort(model) && effort) || null;
 }
 
 /**
@@ -391,7 +404,7 @@ export class SessionRegistry extends EventEmitter {
       candidates.map(async ({ file, mtime }) => {
         const cached = this.probeCache.get(file);
         if (cached && cached.mtime === mtime) return cached.meta;
-        const meta = await probe(file);
+        const meta = await probe(file, cached?.meta);
         if (meta) this.probeCache.set(file, { mtime, meta });
         return meta;
       }),
@@ -670,7 +683,7 @@ export class SessionRegistry extends EventEmitter {
         // An offer, never history — it is drawn above the panel's composer and never in the
         // transcript, for the same reason ghost text is not typed text.
         ghost: ghosted.get(meta.sessionId) ?? null,
-        effort: meta.effort || scrape?.effort || null,
+        effort: rowEffort(footer.model, meta.effort || scrape?.effort),
         activity: scrape?.state === 'working' ? scrape.activity : null,
         activitySeconds: scrape?.state === 'working' ? scrape.activitySeconds ?? null : null,
         mode: scrape?.mode || null,

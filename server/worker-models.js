@@ -278,3 +278,13 @@ export function takesEffort(model) {
   const base = raw.endsWith('[1m]') ? raw.slice(0, -4) : raw;
   return !MODELS_WITHOUT_EFFORT.includes(base);
 }
+
+/**
+ * The same question asked of a *drawn* name — `Haiku 4.5`, `Haiku 4.5 (1M context)` — which
+ * is all a rail row has: it reads its model off the footer. `true` for a name nobody knows,
+ * and for no name at all.
+ */
+export function labelTakesEffort(label) {
+  const drawn = String(label ?? '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+  return !MODELS_WITHOUT_EFFORT.some((id) => modelLabel(id) === drawn);
+}
